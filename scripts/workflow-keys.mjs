@@ -4,7 +4,7 @@
 // one refuses the file, another keeps the last key and drops the first one's content without a word (in
 // ci.yml a second `inputs:` under workflow_dispatch hid the versions bench's `candidate`, 01.12.2026).
 //
-//   node scripts/workflow-keys.mjs [file …]     (default: every file in .gitea/workflows)
+//   node scripts/workflow-keys.mjs [file …]     (default: every file in .github/workflows)
 //
 // No YAML library (no new dependency): workflows are block YAML, so the mappings follow the indentation.
 // Block scalars (`run: |`), comments and flow collections ({…}, […]) are skipped.
@@ -56,7 +56,7 @@ export function duplicateKeys(text) {
 }
 
 function main(files) {
-  const dir = join(root, ".gitea", "workflows");
+  const dir = join(root, ".github", "workflows");
   const list = files.length
     ? files.map((f) => resolve(f))
     : readdirSync(dir)

@@ -9,17 +9,17 @@
     {
       "file": ".github/ISSUE_TEMPLATE/bug_report.yml",
       "from": ".github/ISSUE_TEMPLATE/bug_report.yml",
-      "sha256": "e70a1abaa9541205a7bce27187b71ed48270346c88c3b9f57d97f277d7b78abd"
+      "sha256": "de0432e40d9e2baf5fc953490110e105a9e6b42db86e03b1d446b65d76970af3"
     },
     {
       "file": ".github/ISSUE_TEMPLATE/config.yml",
       "from": ".github/ISSUE_TEMPLATE/config.yml",
-      "sha256": "5aff73b8aff0d7f10e17d77e52a77ee28a4a6310d26ea52ad3b0d8ed5e549e06"
+      "sha256": "13064e7bea658e01e718b414fbb7b3b244f36411fe25ee2055c151f7b534547a"
     },
     {
       "file": ".github/ISSUE_TEMPLATE/feature_request.yml",
       "from": ".github/ISSUE_TEMPLATE/feature_request.yml",
-      "sha256": "de947a76645247a1147309a1413ffbbdf95f32132fea66eba0b1cbd8855734d0"
+      "sha256": "8c4699d22cefb6803a7b62e7599ff91de7061ad129313a727c283e9dcfc9ac23"
     },
     {
       "file": ".github/PULL_REQUEST_TEMPLATE.md",
@@ -29,7 +29,7 @@
     {
       "file": ".github/SUPPORT.md",
       "from": ".github/SUPPORT.md",
-      "sha256": "d7a87685e5000d1ec7d8d586c4abaf7bf7c734c08d5b3eaabd47ecde8fb2e10d"
+      "sha256": "ecbd128b87efc8e261131dd519dfd0d89853394f57fb1450e72cbd1fbcbc85c0"
     },
     {
       "file": "src/protocol/dispatch-ticket.ts",
@@ -64,7 +64,7 @@
     {
       "file": "deploy/host-probe/install.sh",
       "from": "deploy/host-probe/install.sh",
-      "sha256": "b099a331a3559bb3fcd07a078ee37d4fd2abfef52a44031bb7af370ee0a2cf0c"
+      "sha256": "67d93f0f550e1c49ddae08eaa128664e100a1e3dd5de20bf8c56bb72fa37b8f8"
     },
     {
       "file": "LICENSE",
@@ -104,7 +104,7 @@
     {
       "file": "scripts/pre-push-check.sh",
       "from": "scripts/pre-push-check.sh",
-      "sha256": "721283da56ff42cc1ae40c9b1f10bb98d2cb73bb57c472a59abbcb548df7d5b3"
+      "sha256": "8029dd18f37fcbbbc4ba819a48ac03e211043beee54fdaf9a95d77e02b81f995"
     },
     {
       "file": "scripts/quality/academy-plugin.mjs",
@@ -149,7 +149,7 @@
     {
       "file": "scripts/workflow-keys.mjs",
       "from": "scripts/workflow-keys.mjs",
-      "sha256": "e44782a077536533541221ab1132ae6db94c30957680f5d7deba8eb118fdc1db"
+      "sha256": "7e07ef306fb971c2195570b0b2c46fe5a08b2108618a0a02fe7fcec81863962d"
     },
     {
       "file": "scripts/lines-check.mjs",
