@@ -1,9 +1,25 @@
 # Academy lab node
 
+**Isolated coding exercises and interactive lab sessions for Academy.**
+
+[Portal](https://github.com/inidin-OU/academy-portal) · [Install](#install-a-node) · [Develop](#develop) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Licence](LICENSE)
+
+The lab node is for platform operators who want to offer practical programming exercises alongside
+their courses. It provides the execution environment; the portal manages the learning experience,
+and the admin console manages nodes and the lab images assigned to them.
+
+> [!NOTE]
+> The lab node is in **public beta**, together with the portal. Install a compatible portal and
+> admin console first, then add a node. Read [Before you start](#before-you-start) for the network
+> and deployment requirements.
+
+## What the node provides
+
 A lab node runs learners' code for the Academy portal. Every run and every lab session runs in a
-container of its own under gVisor, without network. The node builds the lab images the admin
+container of its own under gVisor, without general network access. Supported model requests use
+the controlled bridge described below. The node builds the lab images the admin
 console assigns to it itself. This repository is all a node needs. The
-[portal](https://github.com/example-org/academy-portal) carries only the API side: pairing and joining, sending work to nodes and
+[portal](https://github.com/inidin-OU/academy-portal) carries only the API side: pairing and joining, sending work to nodes and
 handing out image builds.
 
 - **Agent:** `src/agent/`, one file after the build (`dist/lab-agent.mjs`). It talks to the portal's
@@ -19,7 +35,7 @@ handing out image builds.
 ## Before you start
 
 A node needs a portal (with the module `lab`) and its admin console, installed first. The portal's
-guide [Add a lab node](https://github.com/example-org/academy-portal/blob/main/docs/operate/lab-nodes.md)
+guide [Add a lab node](https://github.com/inidin-OU/academy-portal/blob/main/docs/operate/lab-nodes.md)
 has the details. There are two ways for a node to reach the portal, and the portal decides which one
 it offers.
 
@@ -65,7 +81,7 @@ with at least 2 GB of memory and 20 GB of disk. A data disk for docker's images 
 Run as root:
 
 ```
-sudo git clone https://github.com/example-org/academy-lab-node.git /srv/Academy-lab-node
+sudo git clone https://github.com/inidin-OU/academy-lab-node.git /srv/Academy-lab-node
 cd /srv/Academy-lab-node
 sudo ./install.sh
 ```
@@ -152,7 +168,7 @@ Nodes installed before this repository existed got their agent from the portal a
 themselves. They move over without pairing again:
 
 ```
-sudo git clone https://github.com/example-org/academy-lab-node.git /srv/Academy-lab-node
+sudo git clone https://github.com/inidin-OU/academy-lab-node.git /srv/Academy-lab-node
 sudo /srv/Academy-lab-node/install.sh
 ```
 
