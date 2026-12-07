@@ -1,0 +1,423 @@
+#!/usr/bin/env bash
+# academy-network: the firewall (nftables) between the roles, only where they are on separate
+# machines (ADR 0430). On one machine for all roles it does nothing: every service listens on
+# 127.0.0.1 there. The traffic to the database is encrypted by the services themselves
+# (PostgreSQL with TLS, Redis with TLS on its own port, both with the
+# database server's CA; no WireGuard). This only decides who may reach which port.
+#
+# It is the machine's only firewall (version 5): nftables lets a packet through only when every table
+# accepts it, so a drop in another table (/etc/nftables.conf's, from the server's base setup) would
+# shut what this opens. confirm therefore takes that file's tables over: it keeps the file as
+# $NET_DIR/nftables.conf.before, leaves a stub without rules in its place, disables nftables.service
+# and deletes those tables (removing them only opens what they shut, it can't lock anyone out);
+# off puts the file back. Docker's own tables are never touched. Beside the ports, it forwards only
+# what containers send out (builds, pulls), the answers to it, and Docker's published ports.
+#
+#   academy-network check     the rules it would load, checked by nft, nothing changed
+#   academy-network apply     load them; they go away again by themselves after 3 minutes …
+#   academy-network confirm   … unless confirmed from a new SSH session: then they stay across reboots
+#   academy-network off       take the rules away (and put /etc/nftables.conf back, if confirm kept it)
+#   academy-network status    whether it is the only firewall, and what to do where not (exit 1 then)
+#   academy-network version   its version (installers keep the newest)
+#
+# Version 6: the unit loads after nftables.service, so a kept /etc/nftables.conf beginning with
+# "flush ruleset" can't clear these rules at boot; status names a second firewall (a table that
+# drops forwarded packets, which stops containers) and an unconfirmed or older confirm.
+#
+# /etc/academy/roles.env (root's, 0600; the installer asks for the addresses and writes it):
+#   ACADEMY_ROLES   this machine's roles: portal, admin (the console), web (the website), db, lab,
+#                   rtc (a LiveKit media server: on a server of its own, or beside the portal),
+#                   turn (the installation's own TURN server, coturn, for live rooms without the media server)
+#                   (portal, admin and web may share one server)
+#   THIS_ADDR       this machine's private address
+#   PORTAL_ADDRS ADMIN_ADDRS WEB_ADDRS DB_ADDRS LAB_ADDRS   the private addresses per role
+#   DB_CLIENTS      who reaches PostgreSQL and Redis (default PORTAL_ADDRS, ADMIN_ADDRS and
+#                   WEB_ADDRS, each address once; a lab node never does)
+#   DB_PORT         PostgreSQL (default 5432)
+#   REDIS_TLS_PORT  Redis with TLS (default 6380); Redis's plain port 6379 is never open from outside
+#   ADMIN_SSH_FROM  from where SSH is allowed (empty: from anywhere)
+#   SSH_PORT        default 22
+#   PUBLIC_PORTS    a portal, console or website server's open TCP ports (default "80 443")
+#   LAB_NODES       how lab nodes reach the portal (ADR 0213 and its addendum): internal
+#                   (default: our nodes in the private network, TLS, no tunnel) or wireguard (a
+#                   self-hoster's nodes over the internet, through the tunnel)
+#   LAB_DOOR_PORT   the portal's door for lab nodes in the private network (default 4443)
+#   HOST_PROBE_PORT the host probe's port (ADR 0446, default 9100), open only to the admin console:
+#                   ADMIN_ADDRS, or PORTAL_ADDRS while the console shares the portal's machine
+#   LIVE_ADDRS MONITOR_SERVERS   only for the server status (deploy/update.sh's host_probe_list)
+#   RTC_TCP_PORTS   an rtc machine's media ports for everyone, TCP (default "7881": ICE over TCP)
+#   RTC_UDP_PORTS   the same, UDP, single ports or ranges (default "3478 50000-60000 30000-40000": TURN,
+#                   ICE and TURN's relays, as deploy/livekit.yaml has them); signalling comes over 443
+#   RTC_ADDRS       the rtc machines' private addresses, only for a cluster's Redis (below)
+#   RTC_REDIS_PORT  a media cluster's own Redis with TLS on the database server (ADR 0480; never the
+#                   platform's Redis), open to RTC_ADDRS only; empty (the default): none
+#   TURN_TCP_PORTS  a TURN server's ports for everyone, TCP (default "3478 5349": TURN and TURN over TLS)
+#   TURN_UDP_PORTS  the same, UDP (default "3478 49152-65535": TURN and its relays, deploy/turnserver.conf's)
+#
+# Lab nodes, internal: the portal lets LAB_ADDRS in on LAB_DOOR_PORT (nginx with the lab CA's
+# certificate: the nodes' API paths only; nodes build their images themselves, ADR 0493), a node lets
+# PORTAL_ADDRS and ADMIN_ADDRS in on its dispatch port 7071 (TLS, its certificate pinned by the API; the
+# console pairs a new node there). wireguard: the hub's UDP 51820 on a
+# portal server, the dispatch port 7071 inside the tunnel on a node.
+set -euo pipefail
+umask 077
+
+# This file exists in both repositories, byte for byte (the console's deploy/ and the portal's deploy/): the
+# console's copy is the source for the console's hosts, the portal's for lab nodes, which have no console
+# (ADR 0007; installer-e2e.sh of the portal fails when they differ). The installers put it in /usr/local/sbin
+# when the one there has a lower version: raise it with every change. The portal's deploy checks the version
+# against its ACADEMY_NETWORK_MIN (deploy/update.sh).
+ACADEMY_NETWORK_VERSION=6
+[ "${1:-}" != version ] || { echo "$ACADEMY_NETWORK_VERSION"; exit 0; }
+
+ROLES_FILE=${ACADEMY_ROLES_FILE:-/etc/academy/roles.env}
+NET_DIR=${ACADEMY_NETWORK_DIR:-/etc/academy/network}
+SYSTEMD_DIR=${SYSTEMD_DIR:-/etc/systemd/system}
+REVERT_SECONDS=${ACADEMY_NETWORK_REVERT_SECONDS:-180}
+# The system's own rules (nftables.service), which confirm takes over (above).
+SYSTEM_NFT=${ACADEMY_SYSTEM_NFT:-/etc/nftables.conf}
+STUB_MARK="# academy-network owns this machine's firewall"
+say() { printf '%s\n' "$*"; }
+log() { printf '\n== %s\n' "$*"; }
+die() { printf '\n!! %s\n' "$*" >&2; exit 1; }
+
+addr_re='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
+net_re='^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$'
+
+list_ok() { # $1 name, $2 the list, $3 the pattern each word matches
+  local w
+  for w in $2; do [[ $w =~ $3 ]] || die "$ROLES_FILE: $1 has \"$w\""; done
+}
+ports_ok() {
+  local p
+  for p in $2; do [[ $p =~ ^[0-9]{1,5}$ ]] && [ "$p" -ge 1 ] && [ "$p" -le 65535 ] || die "$ROLES_FILE: $1 has \"$p\""; done
+}
+ranges_ok() { # ports or ranges (50000-60000), each from low to high
+  local p lo hi
+  for p in $2; do
+    [[ $p =~ ^[0-9]{1,5}(-[0-9]{1,5})?$ ]] || die "$ROLES_FILE: $1 has \"$p\""
+    lo=${p%-*} hi=${p#*-}
+    [ "$lo" -ge 1 ] && [ "$hi" -le 65535 ] && [ "$lo" -le "$hi" ] || die "$ROLES_FILE: $1 has \"$p\""
+  done
+}
+
+load() {
+  [ -f "$ROLES_FILE" ] || die "no $ROLES_FILE: the installer writes it with the addresses of every role"
+  ACADEMY_ROLES="" THIS_ADDR="" PORTAL_ADDRS="" ADMIN_ADDRS="" WEB_ADDRS="" DB_ADDRS="" LAB_ADDRS="" DB_CLIENTS=""
+  DB_PORT="" REDIS_TLS_PORT="" ADMIN_SSH_FROM="" SSH_PORT="" PUBLIC_PORTS="" LAB_NODES="" LAB_DOOR_PORT="" HOST_PROBE_PORT=""
+  RTC_TCP_PORTS="" RTC_UDP_PORTS="" RTC_ADDRS="" RTC_REDIS_PORT="" TURN_TCP_PORTS="" TURN_UDP_PORTS=""
+  # shellcheck disable=SC1090
+  . "$ROLES_FILE"
+  DB_CLIENTS=${DB_CLIENTS:-$PORTAL_ADDRS${ADMIN_ADDRS:+ $ADMIN_ADDRS}${WEB_ADDRS:+ $WEB_ADDRS}}
+  # One machine named for several roles counts once.
+  local seen="" a
+  for a in $DB_CLIENTS; do [[ " $seen " == *" $a "* ]] || seen="${seen:+$seen }$a"; done
+  DB_CLIENTS=$seen
+  DB_PORT=${DB_PORT:-5432}
+  REDIS_TLS_PORT=${REDIS_TLS_PORT:-6380}
+  SSH_PORT=${SSH_PORT:-22}
+  PUBLIC_PORTS=${PUBLIC_PORTS:-80 443}
+  LAB_NODES=${LAB_NODES:-internal}
+  LAB_DOOR_PORT=${LAB_DOOR_PORT:-4443}
+  HOST_PROBE_PORT=${HOST_PROBE_PORT:-9100}
+  RTC_TCP_PORTS=${RTC_TCP_PORTS:-7881}
+  RTC_UDP_PORTS=${RTC_UDP_PORTS:-3478 50000-60000 30000-40000}
+  TURN_TCP_PORTS=${TURN_TCP_PORTS:-3478 5349}
+  TURN_UDP_PORTS=${TURN_UDP_PORTS:-3478 49152-65535}
+  case $LAB_NODES in internal | wireguard) ;; *) die "$ROLES_FILE: LAB_NODES is internal or wireguard, not \"$LAB_NODES\"" ;; esac
+  local r c
+  for r in $ACADEMY_ROLES; do
+    case $r in
+      portal | admin | web | db | lab | rtc | turn) ;;
+      *) die "$ROLES_FILE: unknown role \"$r\" (portal, admin, web, db, lab, rtc, turn)" ;;
+    esac
+  done
+  [ -n "$ACADEMY_ROLES" ] || die "$ROLES_FILE: ACADEMY_ROLES is empty"
+  [[ $THIS_ADDR =~ $addr_re ]] || die "$ROLES_FILE: THIS_ADDR must be this machine's private address"
+  list_ok PORTAL_ADDRS "$PORTAL_ADDRS" "$addr_re"
+  list_ok ADMIN_ADDRS "$ADMIN_ADDRS" "$addr_re"
+  list_ok WEB_ADDRS "$WEB_ADDRS" "$addr_re"
+  list_ok DB_ADDRS "$DB_ADDRS" "$addr_re"
+  list_ok LAB_ADDRS "$LAB_ADDRS" "$addr_re"
+  list_ok RTC_ADDRS "$RTC_ADDRS" "$addr_re"
+  list_ok DB_CLIENTS "$DB_CLIENTS" "$addr_re"
+  list_ok ADMIN_SSH_FROM "$ADMIN_SSH_FROM" "$net_re"
+  ports_ok DB_PORT "$DB_PORT"
+  ports_ok REDIS_TLS_PORT "$REDIS_TLS_PORT"
+  ports_ok SSH_PORT "$SSH_PORT"
+  ports_ok PUBLIC_PORTS "$PUBLIC_PORTS"
+  ports_ok LAB_DOOR_PORT "$LAB_DOOR_PORT"
+  ports_ok HOST_PROBE_PORT "$HOST_PROBE_PORT"
+  ranges_ok RTC_TCP_PORTS "$RTC_TCP_PORTS"
+  ranges_ok RTC_UDP_PORTS "$RTC_UDP_PORTS"
+  ranges_ok TURN_TCP_PORTS "$TURN_TCP_PORTS"
+  ranges_ok TURN_UDP_PORTS "$TURN_UDP_PORTS"
+  ports_ok RTC_REDIS_PORT "$RTC_REDIS_PORT"
+  if [ -n "$RTC_REDIS_PORT" ]; then
+    [ "$RTC_REDIS_PORT" != "$REDIS_TLS_PORT" ] || die "$ROLES_FILE: RTC_REDIS_PORT is the platform's Redis ($REDIS_TLS_PORT): a media cluster gets a Redis of its own"
+    [ "$RTC_REDIS_PORT" != 6379 ] || die "$ROLES_FILE: 6379 is Redis's plain port, never open from outside (RTC_REDIS_PORT)"
+  fi
+  [ "$REDIS_TLS_PORT" != 6379 ] || die "$ROLES_FILE: 6379 is Redis's plain port, never open from outside (REDIS_TLS_PORT, default 6380)"
+  for c in $LAB_ADDRS; do
+    [[ " $DB_CLIENTS " != *" $c "* ]] || die "$ROLES_FILE: $c is a lab node; a lab node never reaches the database (DB_CLIENTS)"
+  done
+}
+
+has() { [[ " $ACADEMY_ROLES " == *" $1 "* ]]; }
+# Portal, database and lab here (the console here too, or not yet on a machine of its own):
+# nothing travels between machines.
+one_machine() { has portal && has db && has lab; }
+
+nft_set() { # a list as an nftables set: { a, b }
+  local out="" w
+  for w in $1; do out="${out:+$out, }$w"; done
+  printf '{ %s }' "$out"
+}
+
+ruleset() {
+  cat <<EOF
+# Written by academy-network from $ROLES_FILE (ADR 0430); academy-network apply loads it again.
+table inet academy
+delete table inet academy
+table inet academy {
+  chain input {
+    type filter hook input priority filter; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iifname "lo" accept
+    meta l4proto { icmp, ipv6-icmp } limit rate 20/second accept
+EOF
+  if [ -n "$ADMIN_SSH_FROM" ]; then
+    printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "$ADMIN_SSH_FROM")" "$SSH_PORT"
+  else
+    printf '    tcp dport %s accept\n' "$SSH_PORT"
+  fi
+  if has portal || has admin || has web || has rtc; then
+    printf '    tcp dport %s accept\n' "$(nft_set "$PUBLIC_PORTS")"
+  fi
+  if has rtc; then
+    # LiveKit's media (ADR 0480): browsers send audio and video straight to these ports, from anywhere;
+    # its signalling and its server API come over 443 (nginx in front of 127.0.0.1:7880).
+    printf '    tcp dport %s accept\n' "$(nft_set "$RTC_TCP_PORTS")"
+    printf '    udp dport %s accept\n' "$(nft_set "$RTC_UDP_PORTS")"
+  fi
+  if has turn; then
+    # Our TURN server (ADR 0484): browsers of rooms without the media server relay through it, from anywhere;
+    # port 80 only for Let's Encrypt's renewals of its certificate (certbot answers there, nothing else does).
+    printf '    tcp dport %s accept\n' "$(nft_set "80 $TURN_TCP_PORTS")"
+    printf '    udp dport %s accept\n' "$(nft_set "$TURN_UDP_PORTS")"
+  fi
+  if has portal && [ "$LAB_NODES" = wireguard ]; then
+    # The lab nodes' hub (ADR 0213): nodes may sit anywhere; WireGuard lets in only known keys.
+    printf '    udp dport 51820 accept\n'
+  elif has portal && [ -n "$LAB_ADDRS" ]; then
+    # The door for lab nodes in the private network: only from the lab nodes.
+    printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "$LAB_ADDRS")" "$LAB_DOOR_PORT"
+  fi
+  if has lab && [ "$LAB_NODES" = wireguard ]; then
+    # The API reaches the node's dispatch server inside the lab tunnel only.
+    printf '    iifname "academy-lab" tcp dport 7071 accept\n'
+  elif has lab && [ -n "$PORTAL_ADDRS$ADMIN_ADDRS" ]; then
+    # The node's dispatch server (TLS): the API from the portal servers, and the console, which pairs a new
+    # node there, from its own servers (the same as the portal's while it shares the portal's machine).
+    # shellcheck disable=SC2086
+    printf '    ip saddr %s tcp dport 7071 accept\n' "$(nft_set "$(printf '%s\n' $PORTAL_ADDRS ${ADMIN_ADDRS:-} | sort -u)")"
+  fi
+  if [ -n "${ADMIN_ADDRS:-$PORTAL_ADDRS}" ]; then
+    # The host probe (ADR 0446): the admin console reads it, with its client certificate (its ADR 0001),
+    # from the console's servers only; while the console shares the portal's machine, that is PORTAL_ADDRS.
+    printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "${ADMIN_ADDRS:-$PORTAL_ADDRS}")" "$HOST_PROBE_PORT"
+  fi
+  if has db && [ -n "$DB_CLIENTS" ]; then
+    # PostgreSQL and Redis (TLS) from the portal, console and website servers only; Redis's plain port stays shut.
+    printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "$DB_CLIENTS")" "$(nft_set "$DB_PORT $REDIS_TLS_PORT")"
+  fi
+  if has db && [ -n "$RTC_REDIS_PORT" ] && [ -n "$RTC_ADDRS" ]; then
+    # A media cluster's own Redis (TLS): only its media servers reach it, never the platform's Redis.
+    printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "$RTC_ADDRS")" "$RTC_REDIS_PORT"
+  fi
+  cat <<EOF
+  }
+  chain forward {
+    type filter hook forward priority filter; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    # Containers send out (docker build --pull, the lab nodes' image builds); Docker's own tables decide the rest.
+    iifname "docker0" accept
+    iifname "br-*" accept
+    # Docker's published ports (the docker compose installation's web ports).
+    ct status dnat accept
+  }
+}
+EOF
+}
+
+# The tables /etc/nftables.conf makes that would drop what these rules let through: "family name" each.
+# None when the file is missing, is already the stub, or drops nothing.
+foreign_tables() {
+  [ -f "$SYSTEM_NFT" ] || return 0
+  ! grep -qF "$STUB_MARK" "$SYSTEM_NFT" || return 0
+  grep -qE '(^|[[:space:];])drop([[:space:];]|$)' "$SYSTEM_NFT" || return 0
+  sed -nE 's/^[[:space:]]*table[[:space:]]+(ip|ip6|inet|arp|bridge|netdev)[[:space:]]+([A-Za-z0-9_.-]+)[[:space:]]*\{?.*$/\1 \2/p' "$SYSTEM_NFT" |
+    { grep -vx 'inet academy' || true; } | sort -u
+}
+
+# Takes /etc/nftables.conf's tables over (confirm): the file kept once, a stub in its place, the service off, the tables gone.
+take_over() {
+  local tables t
+  tables=$(foreign_tables)
+  [ -n "$tables" ] || return 0
+  [ -f "$NET_DIR/nftables.conf.before" ] || cp -p "$SYSTEM_NFT" "$NET_DIR/nftables.conf.before"
+  printf '#!/usr/sbin/nft -f\n%s (%s, academy-network confirm).\n# The rules this file had: %s (academy-network off puts them back).\n' \
+    "$STUB_MARK" "$NET_DIR/academy.nft" "$NET_DIR/nftables.conf.before" > "$SYSTEM_NFT"
+  systemctl disable nftables.service >/dev/null 2>&1 || true
+  while read -r t; do
+    case $t in
+      # iptables' names, which Docker's own rules (iptables-nft) use too: left for now, gone from the next start.
+      "ip "* | "ip6 "*) case ${t#* } in filter | nat | mangle | raw | security)
+        say "left the table $t until the next start (iptables' and Docker's name)"
+        continue
+        ;;
+      esac ;;
+    esac
+    # shellcheck disable=SC2086
+    nft delete table $t 2>/dev/null || true
+  done <<< "$tables"
+  say "Took over $SYSTEM_NFT (kept as $NET_DIR/nftables.conf.before): its tables are gone ($(tr '\n' ' ' <<< "$tables" | sed 's/ $//')), nftables.service is off"
+}
+
+write_files() {
+  mkdir -p "$NET_DIR"
+  ruleset > "$NET_DIR/academy.nft.new"
+  nft -c -f "$NET_DIR/academy.nft.new" || { rm -f "$NET_DIR/academy.nft.new"; die "nft doesn't take the rules (above): nothing changed"; }
+  mv -f "$NET_DIR/academy.nft.new" "$NET_DIR/academy.nft"
+}
+
+cmd_check() {
+  load
+  if one_machine; then say "one machine for all roles: no firewall of academy-network needed"; return 0; fi
+  mkdir -p "$NET_DIR"
+  ruleset > "$NET_DIR/academy.nft.check"
+  cat "$NET_DIR/academy.nft.check"
+  nft -c -f "$NET_DIR/academy.nft.check" || { rm -f "$NET_DIR/academy.nft.check"; die "nft doesn't take these rules"; }
+  rm -f "$NET_DIR/academy.nft.check"
+  say "nft takes the rules (nothing loaded)"
+  foreign_note
+}
+
+# What confirm will take over, said before it does.
+foreign_note() {
+  local tables
+  tables=$(foreign_tables)
+  [ -z "$tables" ] || say "confirm takes over $SYSTEM_NFT, which drops traffic too: its tables $(tr '\n' ' ' <<< "$tables" | sed 's/ $//') go, the file is kept as $NET_DIR/nftables.conf.before"
+}
+
+cmd_apply() {
+  load
+  if one_machine; then say "one machine for all roles: nothing to do"; return 0; fi
+  log "Firewall"
+  write_files
+  # Loaded now, gone again in $REVERT_SECONDS s unless confirmed: a rule that shuts the
+  # administrator out undoes itself.
+  systemctl stop academy-network-revert.timer academy-network-revert.service >/dev/null 2>&1 || true
+  systemctl reset-failed academy-network-revert.service >/dev/null 2>&1 || true
+  systemd-run --quiet --unit academy-network-revert --on-active="$REVERT_SECONDS" /usr/sbin/nft delete table inet academy
+  nft -f "$NET_DIR/academy.nft"
+  say "Rules loaded. From a NEW SSH session, within $REVERT_SECONDS s: sudo academy-network confirm"
+  say "(otherwise they go away by themselves)"
+  foreign_note
+}
+
+cmd_confirm() {
+  load
+  systemctl stop academy-network-revert.timer >/dev/null 2>&1 || true
+  [ -f "$NET_DIR/academy.nft" ] || die "nothing applied yet (academy-network apply)"
+  cat > "$SYSTEMD_DIR/academy-network.service" <<EOF
+# Written by academy-network confirm (ADR 0430): the rules of $NET_DIR/academy.nft at every start.
+[Unit]
+Description=Academy firewall between the roles
+Wants=network-pre.target
+Before=network-pre.target
+After=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f $NET_DIR/academy.nft
+ExecStop=/usr/sbin/nft delete table inet academy
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 644 "$SYSTEMD_DIR/academy-network.service"
+  systemctl daemon-reload
+  systemctl enable academy-network.service >/dev/null
+  say "Confirmed: the rules stay, and load again at every start"
+  take_over
+}
+
+cmd_off() {
+  load
+  systemctl stop academy-network-revert.timer >/dev/null 2>&1 || true
+  systemctl disable --now academy-network.service >/dev/null 2>&1 || true
+  nft delete table inet academy 2>/dev/null || true
+  say "The rules are off"
+  # The file confirm took over, back as it was: it loads with nftables.service at the next start (now:
+  # systemctl restart nftables; a file that begins with "flush ruleset" also clears Docker's tables then).
+  if [ -f "$NET_DIR/nftables.conf.before" ]; then
+    mv -f "$NET_DIR/nftables.conf.before" "$SYSTEM_NFT"
+    systemctl enable nftables.service >/dev/null 2>&1 || true
+    say "$SYSTEM_NFT is back as it was before confirm; nftables.service loads it at the next start"
+  fi
+}
+
+# The tables loaded now, besides academy's, that drop forwarded packets ("family name" each). Docker's own
+# (iptables' names) let its containers out themselves; any other one would stop them: a second firewall.
+live_foreign_tables() {
+  nft list ruleset 2>/dev/null |
+    awk '/^table /{t=$2" "$3} /hook forward/ && /policy drop/{print t}' |
+    { grep -vxE 'inet academy|ip6? (filter|nat|mangle|raw|security)' || true; } | sort -u
+}
+
+# Whether academy-network is the machine's only firewall, and what to do where it isn't; 1 when something is to do.
+# The installers and updates show it (they never load rules themselves).
+cmd_status() {
+  load
+  if one_machine; then say "one machine for all roles: no firewall of academy-network needed"; return 0; fi
+  local todo=0 tables
+  if nft list table inet academy >/dev/null 2>&1; then
+    say "the rules are loaded"
+  else
+    say "!! the rules aren't loaded: sudo academy-network check, then apply, then confirm from a new SSH session"
+    todo=1
+  fi
+  if [ ! -f "$SYSTEMD_DIR/academy-network.service" ]; then
+    say "!! not confirmed: the rules don't load at the next start (sudo academy-network apply, then confirm)"
+    todo=1
+  elif ! grep -qx 'After=nftables.service' "$SYSTEMD_DIR/academy-network.service"; then
+    say "!! confirmed by an older academy-network: sudo academy-network confirm once more (it then loads after nftables.service)"
+    todo=1
+  fi
+  tables=$(foreign_tables)
+  if [ -n "$tables" ]; then
+    say "!! $SYSTEM_NFT drops traffic too (its tables $(tr '\n' ' ' <<< "$tables" | sed 's/ $//')): sudo academy-network confirm takes it over"
+    todo=1
+  fi
+  tables=$(live_foreign_tables)
+  if [ -n "$tables" ]; then
+    say "!! a second firewall drops forwarded packets: $(tr '\n' ' ' <<< "$tables" | sed 's/ $//'). Containers (the lab nodes' image builds) get out only when every table lets them: sudo academy-network confirm takes over $SYSTEM_NFT's tables; delete any other with nft delete table"
+    todo=1
+  fi
+  [ "$todo" -ne 0 ] || say "academy-network is the machine's only firewall"
+  return "$todo"
+}
+
+[ "$(id -u)" -eq 0 ] || [ "${ACADEMY_RELEASE_NOT_ROOT:-}" = test ] || die "run as root"
+case ${1:-} in
+  check) cmd_check ;;
+  apply) cmd_apply ;;
+  confirm) cmd_confirm ;;
+  off) cmd_off ;;
+  status) cmd_status ;;
+  *) die "usage: academy-network check|apply|confirm|off|status|version (see the header of $0)" ;;
+esac

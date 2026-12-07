@@ -1,0 +1,1 @@
+# semgrep findings of severity ERROR accepted after review: "<rule id> <path>", one per line.

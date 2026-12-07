@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // The comment rules that scripts/comment-check.mjs enforces (portal ADR 0567), as an oxlint JS plugin.
+  // The same code is checked as for the size limits (.oxlintrc.size.json): tests, fixtures, migrations,
+  // translations and generated files are left out. file-length is only a warning.
+  "plugins": [],
+  "jsPlugins": ["./scripts/quality/academy-plugin.mjs"],
+  "categories": {
+    "correctness": "off",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "rules": {
+    "academy/file-header": "error",
+    "academy/export-doc": "error",
+    "academy/no-commented-code": "error",
+    "academy/no-filler-comment": "error",
+    "academy/english-comment": "error",
+    "academy/file-length": "warn"
+  },
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/coverage/**", "**/test/**", "**/*.test.ts"]
+}

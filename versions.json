@@ -1,0 +1,20 @@
+{
+  "$comment": "The versions this repository builds and tests with (the versions bench, the portal's ADR on agreed versions). Change one only with the owner's approval, in a pull request of its own, after a candidate run. scripts/versions-check.mjs checks the checkout against it.",
+  "node": "26.14.0",
+  "pnpm": "10.34.9",
+  "images": [],
+  "own": ["academy-lab/*", "academy-env/*", "academy-img/*"],
+  "pins": {
+    "node install.sh lays out for the agent (the tested one, ADR 0005)": {
+      "file": "deploy/node-release.env",
+      "pattern": "^NODE_VERSION=(\\S+)$",
+      "value": "26.14.0"
+    },
+    "gVisor": {
+      "file": "deploy/install-gvisor.sh",
+      "pattern": "^gvisor_release=(\\S+)$",
+      "value": "20261109.0"
+    }
+  },
+  "allow": []
+}

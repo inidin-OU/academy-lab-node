@@ -1,0 +1,37 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // The linter of this repository (README "Format and lint"). Rules that find code that is wrong fail
+  // the check; the warnings below may not grow beyond options.maxWarnings.
+  "plugins": ["typescript", "unicorn", "oxc", "import", "vitest"],
+  "categories": {
+    "correctness": "error"
+  },
+  "rules": {
+    // `const { secret: _, ...rest } = row` leaves a field out on purpose.
+    "eslint/no-unused-vars": [
+      "error",
+      { "ignoreRestSiblings": true, "varsIgnorePattern": "^_", "argsIgnorePattern": "^_" }
+    ],
+    "eslint/no-empty": "warn",
+    "typescript/no-explicit-any": "warn",
+    "typescript/no-non-null-assertion": "warn",
+    // Vitest's expect takes a message as its second argument.
+    "vitest/valid-expect": ["error", { "maxArgs": 2 }],
+    "vitest/require-to-throw-message": "off",
+    "vitest/require-mock-type-parameters": "off",
+    "vitest/no-conditional-expect": "warn",
+    "vitest/expect-expect": "warn"
+  },
+  "overrides": [
+    {
+      // In a test, a value that is not there fails the test anyway.
+      "files": ["**/test/**", "**/*.test.ts"],
+      "rules": { "typescript/no-non-null-assertion": "off", "typescript/no-explicit-any": "off" }
+    }
+  ],
+  "options": {
+    "reportUnusedDisableDirectives": "error",
+    "maxWarnings": 14
+  },
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/coverage/**"]
+}

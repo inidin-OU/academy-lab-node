@@ -1,0 +1,160 @@
+{
+  "src/agent/agent.ts": {
+    "academy/file-header": 1
+  },
+  "src/agent/api-tls.ts": {
+    "academy/file-header": 1
+  },
+  "src/agent/client.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "ClaimedExec"
+    ]
+  },
+  "src/agent/config.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "AgentConfig",
+      "loadAgentConfig"
+    ]
+  },
+  "src/agent/dispatch.ts": {
+    "academy/file-header": 1
+  },
+  "src/agent/docker-run.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "dockerRunner"
+    ]
+  },
+  "src/agent/docker.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "dockerCli"
+    ]
+  },
+  "src/agent/http-request.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "RequestReader"
+    ]
+  },
+  "src/agent/image-build.ts": {
+    "academy/file-header": 1
+  },
+  "src/agent/main.ts": {
+    "academy/file-header": 1
+  },
+  "src/agent/model-bridge.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "BridgeLimits",
+      "ModelBridge",
+      "UpstreamAnswer",
+      "UpstreamCall"
+    ]
+  },
+  "src/agent/model-upstream.ts": {
+    "academy/file-header": 1
+  },
+  "src/agent/provision.ts": {
+    "academy/file-header": 1
+  },
+  "src/agent/relay-frames.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "FRAME_HEADER",
+      "FRAME_MAX_PAYLOAD",
+      "Frame",
+      "RELAY_HELLO"
+    ]
+  },
+  "src/agent/storage.ts": {
+    "academy/file-header": 1
+  },
+  "src/protocol/dispatch-ticket.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "makeTicket"
+    ]
+  },
+  "src/protocol/lab.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "LabLanguage",
+      "LabTestResult",
+      "labLanguages"
+    ]
+  },
+  "src/protocol/node-protocol.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "BuildOutcome",
+      "EXEC_ARG_BYTES",
+      "ExecOutcome",
+      "ExecResult",
+      "GIT_EMAIL_HEADER",
+      "HeartbeatRequest",
+      "HeartbeatResponse",
+      "JoinResponse",
+      "NodeCapacitySchema",
+      "SessionFilesBody",
+      "SessionShellFrame",
+      "SessionStartBody",
+      "SessionStateBody",
+      "TerminalNodeFrame",
+      "nodePaths",
+      "sessionPaths"
+    ]
+  },
+  "src/sandbox/cobol.ts": {
+    "academy/file-header": 1
+  },
+  "src/sandbox/container-sandbox.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "CONTAINER_LANGUAGES",
+      "ContainerSandboxOptions",
+      "imageName"
+    ]
+  },
+  "src/sandbox/env-images.ts": {
+    "academy/file-header": 1
+  },
+  "src/sandbox/language-spec.ts": {
+    "academy/file-header": 1
+  },
+  "src/sandbox/run-end.ts": {
+    "academy/file-header": 1
+  },
+  "src/sandbox/sandbox.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "BuildResult",
+      "JS_HARNESS",
+      "OUTPUT_LIMIT",
+      "PY_HARNESS",
+      "Sandbox",
+      "SandboxRequest",
+      "SandboxResult",
+      "TerminalSession",
+      "cap"
+    ]
+  },
+  "src/sandbox/session-host.ts": {
+    "academy/file-header": 1,
+    "academy/export-doc": [
+      "DockerSessionHost",
+      "ExecResult",
+      "SessionHost",
+      "SessionService",
+      "SessionSpec"
+    ]
+  },
+  "tsup.config.ts": {
+    "academy/file-header": 1
+  },
+  "vitest.config.ts": {
+    "academy/file-header": 1
+  }
+}

@@ -1,0 +1,7 @@
+# Shell scripts run on Linux servers: LF on every checkout.
+*.sh text eol=lf
+# The tools the installer puts in /usr/local/sbin have no .sh: LF as well.
+deploy/academy-network text eol=lf
+deploy/*.list text eol=lf
+deploy/*.env text eol=lf
+deploy/*.mjs text eol=lf

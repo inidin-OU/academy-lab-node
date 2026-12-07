@@ -1,0 +1,20 @@
+# One package, the lab node; this file holds pnpm's settings (as in the portal and the console).
+
+# Build scripts of dependencies: only esbuild's runs (tsup needs its binary). strictDepBuilds: a
+# dependency that brings a new build script stops the install, instead of being skipped unnoticed.
+onlyBuiltDependencies:
+  - esbuild
+strictDepBuilds: true
+
+# A version published with weaker proof of origin than an earlier one of the same package is refused,
+# and so are dependencies of dependencies from git or tarball addresses instead of the registry.
+trustPolicy: no-downgrade
+# tsup's file watcher: chokidar 4.0.3 was published without the provenance of earlier versions. The
+# same version the portal's lock has had since before its trust policy; the build never watches files.
+trustPolicyExclude:
+  - chokidar@4.0.3
+blockExoticSubdeps: true
+
+# New versions are installed only once they are a week old: a hijacked release is usually found
+# and pulled within days.
+minimumReleaseAge: 10080

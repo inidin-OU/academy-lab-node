@@ -1,0 +1,8 @@
+# Formatted by Prettier: TypeScript, JavaScript, JSON, YAML. Not formatted: Markdown (prose), lock files.
+*.md
+pnpm-lock.yaml
+dist/
+# Written by scripts/size-check.mjs --update.
+size-baseline.json
+comment-baseline.json
+cycle-baseline.json

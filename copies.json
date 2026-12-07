@@ -1,0 +1,165 @@
+{
+  "repository": "Academy-lab-node",
+  "copies": [
+    {
+      "file": ".editorconfig",
+      "from": ".editorconfig",
+      "sha256": "0b2a64814f8c99d05ae2a15e97f004bf5c0208fecf8a34a842594f14b58b5e06"
+    },
+    {
+      "file": ".github/ISSUE_TEMPLATE/bug_report.yml",
+      "from": ".github/ISSUE_TEMPLATE/bug_report.yml",
+      "sha256": "e70a1abaa9541205a7bce27187b71ed48270346c88c3b9f57d97f277d7b78abd"
+    },
+    {
+      "file": ".github/ISSUE_TEMPLATE/config.yml",
+      "from": ".github/ISSUE_TEMPLATE/config.yml",
+      "sha256": "5aff73b8aff0d7f10e17d77e52a77ee28a4a6310d26ea52ad3b0d8ed5e549e06"
+    },
+    {
+      "file": ".github/ISSUE_TEMPLATE/feature_request.yml",
+      "from": ".github/ISSUE_TEMPLATE/feature_request.yml",
+      "sha256": "de947a76645247a1147309a1413ffbbdf95f32132fea66eba0b1cbd8855734d0"
+    },
+    {
+      "file": ".github/PULL_REQUEST_TEMPLATE.md",
+      "from": ".github/PULL_REQUEST_TEMPLATE.md",
+      "sha256": "2c13076a038d320420cc1f1fbb98bc1e0932a286dc6ff672ba326ed38640fa85"
+    },
+    {
+      "file": ".github/SUPPORT.md",
+      "from": ".github/SUPPORT.md",
+      "sha256": "d7a87685e5000d1ec7d8d586c4abaf7bf7c734c08d5b3eaabd47ecde8fb2e10d"
+    },
+    {
+      "file": "src/protocol/dispatch-ticket.ts",
+      "from": "apps/api/src/labs/dispatch-ticket.ts",
+      "sha256": "6e5ef7a5620f3c8b050bc6e9011c288be0069ac44e3b16ee77d11e9595bf7dda"
+    },
+    {
+      "file": "src/protocol/node-protocol.ts",
+      "from": "apps/api/src/labs/node-protocol.ts",
+      "sha256": "c4028d0493910a6e0c6072d49478db975e4b643c58a15b084dc24f4a63b429e8"
+    },
+    {
+      "file": "test/copy-check.test.ts",
+      "from": "apps/api/test/copy-check.test.ts",
+      "sha256": "d5d9fe2832b71ee60ad9c476c05bea1db131e6125b46ed0933ecb2e2c0a2611a"
+    },
+    {
+      "file": "deploy/academy-network",
+      "from": "deploy/academy-network",
+      "sha256": "089574edc60bf3411bddf4578e49b5861a4590ffae1911b5d95916e3aad0a81a"
+    },
+    {
+      "file": "deploy/answers.sh",
+      "from": "deploy/answers.sh",
+      "sha256": "8ec07294e397041f99a26e8fc4c394927ab1aa84315f06f4576ce4c31a1613cd"
+    },
+    {
+      "file": "deploy/data-dir.sh",
+      "from": "deploy/data-dir.sh",
+      "sha256": "634909ed14d740163e8d3ca8c8cdaf7183586a6a8827a58eedc84795427a94c0"
+    },
+    {
+      "file": "deploy/host-probe/install.sh",
+      "from": "deploy/host-probe/install.sh",
+      "sha256": "b099a331a3559bb3fcd07a078ee37d4fd2abfef52a44031bb7af370ee0a2cf0c"
+    },
+    {
+      "file": "LICENSE",
+      "from": "LICENSE",
+      "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+    },
+    {
+      "file": "scripts/baseline-publish.sh",
+      "from": "scripts/baseline-publish.sh",
+      "sha256": "72ff792d0a71855e949bc32cc690186bc0995ad90814bdb6601daa02cae6b7a9"
+    },
+    {
+      "file": "scripts/clock-check.mjs",
+      "from": "scripts/clock-check.mjs",
+      "sha256": "c977e6880ed7eac10f8623cbd0d33fa21e763c1e386d80a0c9b62e85d122f48e"
+    },
+    {
+      "file": "scripts/comment-check.mjs",
+      "from": "scripts/comment-check.mjs",
+      "sha256": "7a69aba03fd8490acd5851832a2c0e0fe8d89d9cc800e3692d584396f60ab8ff"
+    },
+    {
+      "file": "scripts/copy-check.mjs",
+      "from": "scripts/copy-check.mjs",
+      "sha256": "4f78adf4c90c032b82481bac47ea0800540c5bc8711702f9752ecb56a6a62d3e"
+    },
+    {
+      "file": "scripts/cycle-check.mjs",
+      "from": "scripts/cycle-check.mjs",
+      "sha256": "e603941c4376532b3d62ec66178e4dd663337a6b5d3811578b8188c181977bb9"
+    },
+    {
+      "file": "scripts/pin-node.sh",
+      "from": "scripts/pin-node.sh",
+      "sha256": "ae19f519eb2e2b9122c84b1e17119addaad7dbbccb8c96cbebcb1419887abd0d"
+    },
+    {
+      "file": "scripts/pre-push-check.sh",
+      "from": "scripts/pre-push-check.sh",
+      "sha256": "721283da56ff42cc1ae40c9b1f10bb98d2cb73bb57c472a59abbcb548df7d5b3"
+    },
+    {
+      "file": "scripts/quality/academy-plugin.mjs",
+      "from": "scripts/quality/academy-plugin.mjs",
+      "sha256": "9e18d8658141c0dc1855406304e544c084130620a144fcfa6744b78da309e666"
+    },
+    {
+      "file": "scripts/quality/comment-rules.mjs",
+      "from": "scripts/quality/comment-rules.mjs",
+      "sha256": "0965499767cd1d3b2ba877afd5c2e7294725585a8bc418f36a4841ffa2ad3ba5"
+    },
+    {
+      "file": "scripts/quality/doc-rules.mjs",
+      "from": "scripts/quality/doc-rules.mjs",
+      "sha256": "62aa450773f0264e9025f4971e36c72aa71d07585bd7f21ae876b6b1469abddb"
+    },
+    {
+      "file": "scripts/quality/ratchet.mjs",
+      "from": "scripts/quality/ratchet.mjs",
+      "sha256": "308bbb7359e4cf871d434fd2f25abe09d027aa450ca25c40078303557b0985c1"
+    },
+    {
+      "file": "scripts/quality/text.mjs",
+      "from": "scripts/quality/text.mjs",
+      "sha256": "75c8b92460201ba06dadd7450a033d5189ff285f4baaae5bdcf8c7f9df6a9fcf"
+    },
+    {
+      "file": "scripts/size-check.mjs",
+      "from": "scripts/size-check.mjs",
+      "sha256": "d840335a913d20aa87651286251520c690e6cc441a4167f1b437946278fc7e24"
+    },
+    {
+      "file": "scripts/versions-check.mjs",
+      "from": "scripts/versions-check.mjs",
+      "sha256": "22b26d90e6d0d78eca75a88fae38b195236120d703c6f96631eb5db23bdcfe12"
+    },
+    {
+      "file": "scripts/wording-check.mjs",
+      "from": "scripts/wording-check.mjs",
+      "sha256": "4fd4aed37c937c21883c4a1234104eeadecc40a22332248a4a4b36a18eeff506"
+    },
+    {
+      "file": "scripts/workflow-keys.mjs",
+      "from": "scripts/workflow-keys.mjs",
+      "sha256": "e44782a077536533541221ab1132ae6db94c30957680f5d7deba8eb118fdc1db"
+    },
+    {
+      "file": "scripts/lines-check.mjs",
+      "from": "scripts/lines-check.mjs",
+      "sha256": "980f595330e6c3eac701fce4b57d3e4df6d058af554c73883fe7f15664ffe6bf"
+    },
+    {
+      "file": "test/lines-check.test.ts",
+      "from": "apps/api/test/lines-check.test.ts",
+      "sha256": "c3d01cc8efc534e1a59e4250c143469dbd72b5cd9a79a2f1d1310142ea479fb1"
+    }
+  ]
+}

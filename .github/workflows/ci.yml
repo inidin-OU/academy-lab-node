@@ -1,0 +1,69 @@
+name: CI
+
+# The public copy's CI on GitHub, the same checks as the project's own CI (.gitea/workflows/ci.yml):
+# format, lint and size, the dependencies' advisories and licences, the shell scripts, typecheck,
+# tests and the agent's build. It deploys and publishes nothing.
+# Gitea reads .gitea/workflows and ignores this folder while that one exists; the job's condition
+# keeps it to GitHub in any case.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # The pnpm package.json names (packageManager).
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install dependencies
+        timeout-minutes: 10
+        run: pnpm install --frozen-lockfile
+
+      - name: Format and lint
+        run: pnpm format:check && pnpm lint
+
+      # No production dependency with a known high or critical advisory reaches a node.
+      - name: Check dependencies for known vulnerabilities
+        timeout-minutes: 3
+        run: pnpm audit --prod --audit-level high
+
+      # Every production dependency's licence can be combined with AGPLv3.
+      - name: Check the dependencies' licences
+        timeout-minutes: 3
+        run: pnpm licences:check
+
+      - name: Shell scripts parse
+        run: pnpm scripts:check
+
+      - name: Typecheck
+        timeout-minutes: 5
+        run: pnpm typecheck
+
+      - name: Test
+        timeout-minutes: 10
+        run: pnpm test
+
+      - name: Build the agent
+        timeout-minutes: 5
+        run: pnpm build && test -s dist/lab-agent.mjs

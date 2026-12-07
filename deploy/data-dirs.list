@@ -1,0 +1,9 @@
+# The folders a lab node keeps data in (deploy/data-dir.sh, the portal's ADR 0447). Each goes onto DATA_DIR as a
+# bind mount and keeps its path. Columns:
+#   folder   roles   mode and owner of a new one
+#   units stopped while it moves (systemd patterns; the services that write there)
+# A folder inside another one listed moves with it.
+repo=lab
+/var/lib/docker            lab  710 root:root          academy-lab-* docker.socket docker.service containerd.service
+/var/lib/containerd        lab  711 root:root          academy-lab-* docker.socket docker.service containerd.service
+/var/lib/academy-lab       lab  755 root:root          academy-lab-*

@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // The import circles that scripts/cycle-check.mjs keeps from growing (portal ADR 0567). Type-only
+  // imports are left out: they vanish when the code is built. The same code is checked as for the size
+  // limits (.oxlintrc.size.json).
+  "plugins": ["import", "typescript"],
+  "categories": {
+    "correctness": "off",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "rules": {
+    "import/no-cycle": ["error", { "ignoreTypes": true }]
+  },
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/coverage/**", "**/test/**", "**/*.test.ts"]
+}

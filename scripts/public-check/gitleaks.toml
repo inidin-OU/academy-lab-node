@@ -1,0 +1,9 @@
+# gitleaks for scripts/public-check.sh: the default rules, minus what is known to be no secret.
+# Every other finding stops the export.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Made-up tokens and throwaway certificates of the tests"
+targetRules = ["generic-api-key", "private-key"]
+paths = ['''(^|/)test/''']
