@@ -49,22 +49,27 @@
     {
       "file": "deploy/academy-network",
       "from": "deploy/academy-network",
-      "sha256": "089574edc60bf3411bddf4578e49b5861a4590ffae1911b5d95916e3aad0a81a"
+      "sha256": "b97222799419fba6f3bc83e8b80f2bda3a8e70564361658f83ecb53453763413"
     },
     {
       "file": "deploy/answers.sh",
       "from": "deploy/answers.sh",
-      "sha256": "8ec07294e397041f99a26e8fc4c394927ab1aa84315f06f4576ce4c31a1613cd"
+      "sha256": "27cf7728d713c729b4cb2251c10d477b360eb143768d518eae6cc2983d6331c9"
     },
     {
       "file": "deploy/data-dir.sh",
       "from": "deploy/data-dir.sh",
-      "sha256": "634909ed14d740163e8d3ca8c8cdaf7183586a6a8827a58eedc84795427a94c0"
+      "sha256": "e07e4ce8b3021d03865a6779331987b983f369a200ea0e19fd13179cd155470d"
     },
     {
       "file": "deploy/host-probe/install.sh",
       "from": "deploy/host-probe/install.sh",
-      "sha256": "67d93f0f550e1c49ddae08eaa128664e100a1e3dd5de20bf8c56bb72fa37b8f8"
+      "sha256": "0075d31b14f820b83f8407fa910588c1865b1201da528f0f8da481a2454b584e"
+    },
+    {
+      "file": "deploy/ui.sh",
+      "from": "deploy/ui.sh",
+      "sha256": "9c60ee5cea6cbc666c5861088d2462aa70e6a26261b8180d308cc1fd95488f2e"
     },
     {
       "file": "LICENSE",

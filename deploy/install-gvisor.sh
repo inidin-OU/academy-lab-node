@@ -6,6 +6,11 @@
 # (its deploy/install-gvisor.sh) for its Git area's container.
 #
 #   sudo deploy/install-gvisor.sh
+
+# Status lines and the run's verdict (log, say, ok, warn, err, fail): deploy/ui.sh, ADR 0626.
+# shellcheck source=deploy/ui.sh
+declare -F ui_end >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ui.sh"
+
 set -uo pipefail
 
 # gVisor's release: runsc with its helpers in gvisor-bin/, which must stay next to it.
@@ -13,7 +18,7 @@ gvisor=/usr/local/bin/gvisor
 runsc=$gvisor/runsc
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)" >&2; exit 1; }
-command -v docker >/dev/null || { echo "!! no docker on this server: no gVisor"; exit 1; }
+command -v docker >/dev/null || fail "no docker on this server: no gVisor" 2>&1
 
 # gVisor: a fixed release with the SHA-512 of its archives pinned here, not "latest" with
 # a checksum from the same place. A new release is a commit (the portal's scripts/check-pins.mjs says when, for both copies). The
@@ -24,7 +29,7 @@ gvisor_sha512_x86_64_bz2=1a6b8f74c37b4931ef473f67ec1f601690855bedc52ac709f2fac96
 gvisor_sha512_aarch64_zstd=a0b5d911512ef5fe70e833821e653a90c4d06c7027246ee49423f1d2fe2b2a509389a637797248958b90e49a069bb079ecde860efe1871b1d980ec0fe17e18ac
 gvisor_sha512_aarch64_bz2=411f2d6f7f98a93643725ce9933ff67a7f96f884c2317be3e2b579b976ceb54065bd1d4292a9d61de38da1940ef21b7e41070127874086b7992fb7b5e7a85897
 arch=$(uname -m)
-case "$arch" in x86_64 | aarch64) ;; *) echo "!! gVisor has no build for $arch"; exit 1 ;; esac
+case "$arch" in x86_64 | aarch64) ;; *) fail "gVisor has no build for $arch" 2>&1 ;; esac
 if [ ! -x "$runsc" ] || [ "$(cat "$gvisor/.release" 2>/dev/null)" != "$gvisor_release" ]; then
   tmp=$(mktemp -d)
   url="https://storage.googleapis.com/gvisor/releases/release/$gvisor_release/$arch"
@@ -46,11 +51,11 @@ if [ ! -x "$runsc" ] || [ "$(cat "$gvisor/.release" 2>/dev/null)" != "$gvisor_re
     command -v restorecon >/dev/null && restorecon -R "$gvisor" 2>/dev/null
     echo "gVisor: $("$runsc" --version 2>/dev/null | head -1)"
   else
-    echo "!! gVisor $gvisor_release could not be downloaded, unpacked, or doesn't match the SHA-512 pinned here ($pack)"
+    warn "gVisor $gvisor_release could not be downloaded, unpacked, or doesn't match the SHA-512 pinned here ($pack)" 2>&1
   fi
   rm -rf "$tmp"
 fi
-[ -x "$runsc" ] || { echo "!! no gVisor: the node runs nothing until it has it"; exit 1; }
+[ -x "$runsc" ] || fail "no gVisor: the node runs nothing until it has it" 2>&1
 
 # The runtime in docker's settings. The writable layer of a run lives in its memory (and counts
 # against its memory limit), so code can't fill the server's disk. Docker reads runtimes on reload,
@@ -65,11 +70,11 @@ node -e '
   conf.runtimes = { ...(conf.runtimes || {}), runsc: { path, runtimeArgs: ["--platform=systrap", "--overlay2=root:memory"] } };
   fs.mkdirSync(require("path").dirname(file), { recursive: true });
   fs.writeFileSync(file, JSON.stringify(conf, null, 2) + "\n");
-' "$daemon" "$runsc" || { echo "!! $daemon could not be written"; exit 1; }
+' "$daemon" "$runsc" || fail "$daemon could not be written" 2>&1
 if [ "$before" != "$(cat "$daemon")" ]; then
   [ -n "$before" ] && printf '%s\n' "$before" > "$daemon.before-lab"
   systemctl reload docker || kill -HUP "$(pidof dockerd)" || true
   sleep 2
 fi
-docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' || { echo "!! docker doesn't list the runsc runtime (look at $daemon)"; exit 1; }
+docker info --format '{{json .Runtimes}}' | grep -q '"runsc"' || fail "docker doesn't list the runsc runtime (look at $daemon)" 2>&1
 echo "gVisor: docker has the runsc runtime"

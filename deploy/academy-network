@@ -77,9 +77,16 @@ REVERT_SECONDS=${ACADEMY_NETWORK_REVERT_SECONDS:-180}
 # The system's own rules (nftables.service), which confirm takes over (above).
 SYSTEM_NFT=${ACADEMY_SYSTEM_NFT:-/etc/nftables.conf}
 STUB_MARK="# academy-network owns this machine's firewall"
-say() { printf '%s\n' "$*"; }
-log() { printf '\n== %s\n' "$*"; }
-die() { printf '\n!! %s\n' "$*" >&2; exit 1; }
+# Status lines and the run's verdict: deploy/ui.sh (ADR 0626), beside this file in the checkout or in
+# /usr/local/lib/academy where the console's update puts it; without it, the plain lines.
+ui_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ui.sh"
+[ -r "$ui_lib" ] || ui_lib=/usr/local/lib/academy/ui.sh
+# shellcheck source=deploy/ui.sh
+if declare -F ui_end >/dev/null; then :; elif [ -r "$ui_lib" ]; then . "$ui_lib"; else
+  log() { printf '\n== %s\n' "$*"; }; say() { printf '%s\n' "$*"; }; ok() { printf 'OK  %s\n' "$*"; }
+  warn() { printf '!! %s\n' "$*" >&2; }; err() { warn "$@"; }; fail() { printf '\n!! %s\n' "$*" >&2; exit 1; }; die() { fail "$@"; }
+  ui_on_exit() { trap "$1" EXIT; }; ui_end() { :; }
+fi
 
 addr_re='^[0-9]{1,3}(\.[0-9]{1,3}){3}$'
 net_re='^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2})?$'
@@ -388,24 +395,24 @@ cmd_status() {
   if nft list table inet academy >/dev/null 2>&1; then
     say "the rules are loaded"
   else
-    say "!! the rules aren't loaded: sudo academy-network check, then apply, then confirm from a new SSH session"
+    warn "the rules aren't loaded: sudo academy-network check, then apply, then confirm from a new SSH session" 2>&1
     todo=1
   fi
   if [ ! -f "$SYSTEMD_DIR/academy-network.service" ]; then
-    say "!! not confirmed: the rules don't load at the next start (sudo academy-network apply, then confirm)"
+    warn "not confirmed: the rules don't load at the next start (sudo academy-network apply, then confirm)" 2>&1
     todo=1
   elif ! grep -qx 'After=nftables.service' "$SYSTEMD_DIR/academy-network.service"; then
-    say "!! confirmed by an older academy-network: sudo academy-network confirm once more (it then loads after nftables.service)"
+    warn "confirmed by an older academy-network: sudo academy-network confirm once more (it then loads after nftables.service)" 2>&1
     todo=1
   fi
   tables=$(foreign_tables)
   if [ -n "$tables" ]; then
-    say "!! $SYSTEM_NFT drops traffic too (its tables $(tr '\n' ' ' <<< "$tables" | sed 's/ $//')): sudo academy-network confirm takes it over"
+    warn "$SYSTEM_NFT drops traffic too (its tables $(tr '\n' ' ' <<< "$tables" | sed 's/ $//')): sudo academy-network confirm takes it over" 2>&1
     todo=1
   fi
   tables=$(live_foreign_tables)
   if [ -n "$tables" ]; then
-    say "!! a second firewall drops forwarded packets: $(tr '\n' ' ' <<< "$tables" | sed 's/ $//'). Containers (the lab nodes' image builds) get out only when every table lets them: sudo academy-network confirm takes over $SYSTEM_NFT's tables; delete any other with nft delete table"
+    warn "a second firewall drops forwarded packets: $(tr '\n' ' ' <<< "$tables" | sed 's/ $//'). Containers (the lab nodes' image builds) get out only when every table lets them: sudo academy-network confirm takes over $SYSTEM_NFT's tables; delete any other with nft delete table" 2>&1
     todo=1
   fi
   [ "$todo" -ne 0 ] || say "academy-network is the machine's only firewall"

@@ -28,9 +28,9 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # deploy/answers.sh, byte for byte.
 # shellcheck source=deploy/answers.sh
 . "$here/deploy/answers.sh"
-log() { printf '\n== %s\n' "$*"; }
-warn() { printf '!! %s\n' "$*" >&2; }
-fail() { printf '\n!! %s\n' "$*" >&2; exit 1; }
+# Status lines and the run's verdict (log, say, ok, warn, err, fail): deploy/ui.sh, ADR 0626.
+# shellcheck source=deploy/ui.sh
+declare -F ui_end >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/deploy/ui.sh"
 
 ROLES=lab
 home=/opt/academy-lab

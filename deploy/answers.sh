@@ -14,6 +14,10 @@
 #   answer NAME "question" [default]   an answer that is needed
 #   maybe NAME "question" [default]    an answer that may stay empty
 
+# Status lines and the run's verdict (log, say, ok, warn, err, fail): deploy/ui.sh, ADR 0626.
+# shellcheck source=deploy/ui.sh
+declare -F ui_end >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ui.sh"
+
 ANSWERS_FILE=${ACADEMY_ANSWERS_FILE:-/etc/academy/answers.env}
 ANSWERS_KEPT=" DB_HOST DB_PORT DB_NAME DB_SSLMODE DB_SSL_CA_FILE DB_ADMIN_USER REDIS_HOST REDIS_PORT REDIS_TLS REDIS_USER \
 REDIS_CA_FILE CERT_EMAIL AUTO_UPDATES DATA_DIR THIS_ADDR PORTAL_ADDRS WEB_ADDRS DB_ADDRS LAB_ADDRS ADMIN_SSH_FROM SSH_PORT \

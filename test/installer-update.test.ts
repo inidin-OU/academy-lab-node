@@ -45,6 +45,8 @@ const harness = at("fn.sh");
 writeFileSync(
   harness,
   [
+    // deploy/ui.sh from the repository (ADR 0626): answers.sh, written in here, reads it from its own folder.
+    `. '${unix(join(root, "deploy/ui.sh"))}'`,
     `warn() { printf '!! %s\\n' "$*" >&2; }`,
     `fail() { printf '!! %s\\n' "$*" >&2; exit 1; }`,
     `ACADEMY_ANSWERS_FILE=${at("answers.env")}`,

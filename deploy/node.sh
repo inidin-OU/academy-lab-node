@@ -38,8 +38,9 @@ wg_name=academy-lab
 ca_file=$etc/lab-ca.crt
 tls_cert=$etc/lab-dispatch.crt
 tls_key=$etc/lab-dispatch.key
-say() { printf '%s\n' "$*"; }
-die() { printf '!! %s\n' "$*" >&2; exit 1; }
+# Status lines and the run's verdict (log, say, ok, warn, err, fail): deploy/ui.sh, ADR 0626.
+# shellcheck source=deploy/ui.sh
+declare -F ui_end >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ui.sh"
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo)"
 [ -z "$token" ] || [[ $token == lj_* ]] || die "the join token starts with lj_ (Admin console → Lab nodes → Add a node)"
@@ -118,7 +119,7 @@ fi
 
 # gVisor and docker's runsc runtime; the images come from the console's choice for this node.
 say "== gVisor"
-bash "$home/install-gvisor.sh" || say "!! gVisor isn't ready yet; the node runs nothing until it is (run sudo ./install.sh again)"
+bash "$home/install-gvisor.sh" || warn "gVisor isn't ready yet; the node runs nothing until it is (run sudo ./install.sh again)" 2>&1
 
 # The dispatch server's own key and certificate for this server's private address (<file>.new); the key
 # stays here. It serves the dispatch server (and the pairing before it).
