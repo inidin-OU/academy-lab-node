@@ -12,6 +12,7 @@ import { caFetch } from "../src/agent/api-tls.js";
 import { controlResponseText } from "../src/agent/control-response.js";
 import { NodeClient, type Transport } from "../src/agent/client.js";
 import { loadAgentConfig } from "../src/agent/config.js";
+import { recordHandshake, takeHandshakes } from "../src/agent/tls-groups.js";
 import { HeartbeatRequest, NODE_PROTOCOL, nodePaths } from "../src/protocol/node-protocol.js";
 import type { Sandbox, SandboxRequest } from "../src/sandbox/sandbox.js";
 
@@ -79,6 +80,34 @@ describe("the agent and the portal's API", () => {
     // Nothing of the self-update of before goes along.
     expect(api.beats[0]).not.toHaveProperty("agent");
     expect(agent.nodeName).toBe("lab-1");
+  });
+
+  it("sends the TLS handshakes made since the last heartbeat once, with ISO times", async () => {
+    const api = fakeApi();
+    const agent = new LabAgent({
+      client: new NodeClient(api.transport),
+      sandbox: echo,
+      slots: 1,
+      version: "v",
+      log: quiet,
+    });
+    takeHandshakes();
+    const at = new Date("2026-12-11T08:00:00Z");
+    recordHandshake("lab-door.internal", "X25519MLKEM768", at);
+    await agent.heartbeat();
+    await agent.heartbeat();
+    expect(api.beats[0]).toMatchObject({
+      tls: [
+        {
+          host: "lab-door.internal",
+          group: "X25519MLKEM768",
+          count: 1,
+          firstSeen: "2026-12-11T08:00:00.000Z",
+          lastSeen: "2026-12-11T08:00:00.000Z",
+        },
+      ],
+    });
+    expect(api.beats[1]).not.toHaveProperty("tls");
   });
 
   it("with images of its own it holds: says so, asks for builds with it, and drops environment images no course uses", async () => {

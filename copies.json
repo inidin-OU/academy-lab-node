@@ -39,7 +39,7 @@
     {
       "file": "src/protocol/node-protocol.ts",
       "from": "apps/api/src/labs/node-protocol.ts",
-      "sha256": "c4028d0493910a6e0c6072d49478db975e4b643c58a15b084dc24f4a63b429e8"
+      "sha256": "20a3d275b9d6e9e954b0b7d0012c4a5c83808e5e2b8fbe2db2bd533871b01d22"
     },
     {
       "file": "test/copy-check.test.ts",
@@ -64,7 +64,7 @@
     {
       "file": "deploy/host-probe/install.sh",
       "from": "deploy/host-probe/install.sh",
-      "sha256": "e0d337de0dd9e7e5a7b0996c7e19e601c083a685224426d090c14d44d0eb14bd"
+      "sha256": "a2fe2cd79a335c50ed626907b02131f62a8fab4ada7ef1bf4abbf1bd362f7c7c"
     },
     {
       "file": "deploy/ui.sh",
@@ -170,6 +170,11 @@
       "file": "deploy/host-probe/host-update.sh",
       "from": "deploy/host-probe/host-update.sh",
       "sha256": "a1af21815d08992b206f762bc76557b882e19ae19d478c0683200e1bc7aa741a"
+    },
+    {
+      "file": "deploy/host-probe/probe-cert.sh",
+      "from": "deploy/host-probe/probe-cert.sh",
+      "sha256": "8797dad249a49ac0411dc0b57234d54a0839556cd01b1b0c172f0355d580a7ec"
     }
   ]
 }

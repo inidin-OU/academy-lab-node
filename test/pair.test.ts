@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { makeSelfSigned } from "../deploy/lab-cert.mjs";
 
 /**
  * A lab node's pairing (ADR 0492): deploy/lab-pair.mjs waits on the node with its own certificate for
@@ -20,7 +21,7 @@ const bash =
   process.platform === "win32" && existsSync("C:/Program Files/Git/bin/bash.exe")
     ? "C:/Program Files/Git/bin/bash.exe"
     : "bash";
-const haveTools = spawnSync("openssl", ["version"]).status === 0 && spawnSync(bash, ["-c", "true"]).status === 0;
+const haveTools = spawnSync(bash, ["-c", "true"]).status === 0;
 
 const secret = "0123456789abcdef0123456789abcdef";
 const token = `lj_${"a".repeat(43)}`;
@@ -35,26 +36,10 @@ beforeAll(() => {
   dir = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), "lab-pair-"));
   cert = join(dir, "cert.pem");
   key = join(dir, "key.pem");
-  const made = spawnSync("openssl", [
-    "req",
-    "-x509",
-    "-newkey",
-    "ec",
-    "-pkeyopt",
-    "ec_paramgen_curve:P-256",
-    "-nodes",
-    "-days",
-    "1",
-    "-subj",
-    "/CN=127.0.0.1",
-    "-addext",
-    "subjectAltName=IP:127.0.0.1",
-    "-keyout",
-    key,
-    "-out",
-    cert,
-  ]);
-  if (made.status !== 0) throw new Error(`openssl: ${made.stderr}`);
+  // The node's own certificate is ML-DSA-65 since ADR 0008, made by the agent's Node.
+  const made = makeSelfSigned({ alg: "ml-dsa-65", address: "127.0.0.1", days: 1 });
+  writeFileSync(key, made.key, { mode: 0o600 });
+  writeFileSync(cert, made.cert);
 });
 
 const freePort = () =>

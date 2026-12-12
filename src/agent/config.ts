@@ -24,6 +24,11 @@ const Env = z.object({
   LAB_AGENT_API_CA: z.string().optional(),
   LAB_AGENT_TLS_CERT: z.string().optional(),
   LAB_AGENT_TLS_KEY: z.string().optional(),
+  /**
+   * The dispatch certificate's key type (ADR 0007, 0008). Unset: new and renewed certificates are ML-DSA-65, a served
+   * one of another type stays until it is due. Set: another one than the served certificate's starts a rotation now.
+   */
+  LAB_DISPATCH_KEY_ALG: z.enum(["ec-p256", "ml-dsa-65"]).optional(),
   /** Where sessions keep their working folders on this node (ADR 0184). */
   LAB_AGENT_SESSIONS_DIR: z.string().default("/var/lib/academy-lab/sessions"),
   /** Executions at the same time. */
@@ -62,6 +67,9 @@ export interface AgentConfig {
   /** Paths: the lab CA (for the API), the dispatch server's certificate and key (TLS). */
   apiCaFile: string | null;
   tls: { certFile: string; keyFile: string } | null;
+  /** The dispatch certificate's key type (ADR 0007, 0008), and whether it was set (then a change rotates now). */
+  dispatchKeyAlg: "ec-p256" | "ml-dsa-65";
+  dispatchKeyAlgSet: boolean;
 }
 
 /** Validates environment values and normalizes addresses, limits and TLS file paths for startup. */
@@ -95,5 +103,7 @@ export function loadAgentConfig(env: NodeJS.ProcessEnv = process.env): AgentConf
       parsed.LAB_AGENT_TLS_CERT && parsed.LAB_AGENT_TLS_KEY
         ? { certFile: parsed.LAB_AGENT_TLS_CERT, keyFile: parsed.LAB_AGENT_TLS_KEY }
         : null,
+    dispatchKeyAlg: parsed.LAB_DISPATCH_KEY_ALG ?? "ml-dsa-65",
+    dispatchKeyAlgSet: parsed.LAB_DISPATCH_KEY_ALG !== undefined,
   };
 }

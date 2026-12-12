@@ -5,6 +5,21 @@
   "images": [],
   "own": ["academy-lab/*", "academy-env/*", "academy-img/*"],
   "pins": {
+    "node_exporter of the host probe (built with go1.27.4; portal ADR 0625)": {
+      "file": "deploy/host-probe/install.sh",
+      "pattern": "^NODE_EXPORTER_VERSION=(\\S+)$",
+      "value": "1.13.0"
+    },
+    "node_exporter linux-amd64 SHA-256": {
+      "file": "deploy/host-probe/install.sh",
+      "pattern": "^NODE_EXPORTER_SHA256_AMD64=(\\S+)$",
+      "value": "f6a6c72ee04fd6537efede3900ea45385eeade513c99de60d607d4b1611f8e6e"
+    },
+    "node_exporter linux-arm64 SHA-256": {
+      "file": "deploy/host-probe/install.sh",
+      "pattern": "^NODE_EXPORTER_SHA256_ARM64=(\\S+)$",
+      "value": "01f65e7ab3e1f7c04e167fbe097968609eebc9d54cbe523b71d101b830f5d54a"
+    },
     "node install.sh lays out for the agent (the tested one, ADR 0005)": {
       "file": "deploy/node-release.env",
       "pattern": "^NODE_VERSION=(\\S+)$",

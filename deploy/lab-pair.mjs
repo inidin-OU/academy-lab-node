@@ -57,7 +57,12 @@ export function pairServer(env, { run, done, now = () => Date.now() }) {
   let wrong = 0;
   let used = false;
   const server = createServer(
-    { cert: readFileSync(env.LAB_PAIR_CERT), key: readFileSync(env.LAB_PAIR_KEY), minVersion: "TLSv1.2" },
+    {
+      cert: readFileSync(env.LAB_PAIR_CERT),
+      key: readFileSync(env.LAB_PAIR_KEY),
+      minVersion: "TLSv1.3",
+      ecdhCurve: "X25519MLKEM768",
+    },
     (req, res) => {
       const answer = (code, message) => {
         res.writeHead(code, { "content-type": "application/json", connection: "close" });

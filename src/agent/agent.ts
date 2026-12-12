@@ -7,6 +7,7 @@ import type { SessionHost } from "../sandbox/session-host.js";
 import type { NodeClient } from "./client.js";
 import type { ImageBuilder } from "./image-build.js";
 import type { SandboxReport } from "./provision.js";
+import { takeHandshakes } from "./tls-groups.js";
 
 interface Logger {
   info(obj: unknown, msg?: string): void;
@@ -67,6 +68,12 @@ export class LabAgent {
   }
 
   async heartbeat(): Promise<void> {
+    // The handshakes since the last beat (post-quantum overview); past 100 the rest go with the next one.
+    const tls = takeHandshakes(100).map((h) => ({
+      ...h,
+      firstSeen: h.firstSeen.toISOString(),
+      lastSeen: h.lastSeen.toISOString(),
+    }));
     const res = await this.deps.client.heartbeat({
       version: this.deps.version,
       protocol: NODE_PROTOCOL,
@@ -89,6 +96,7 @@ export class LabAgent {
       imageBuilds: !!this.deps.imageBuilder,
       // A node that builds its images keeps held versions and drops unused environment images (the portal's ADR 0517).
       holds: this.holds,
+      ...(tls.length ? { tls } : {}),
     });
     if (res.status !== this.status) this.deps.log.info({ status: res.status }, "lab node status");
     this.status = res.status;
