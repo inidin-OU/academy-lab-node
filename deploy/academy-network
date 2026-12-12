@@ -20,6 +20,10 @@
 #   academy-network status    whether it is the only firewall, and what to do where not (exit 1 then)
 #   academy-network version   its version (installers keep the newest)
 #
+# Version 8: the console's machine lets every server named in roles.env (and LIVE_ADDRS) reach HOST_UPDATE_PORT,
+# where their update helpers fetch the orders a person sent (the console's ADR 0029).
+# Version 7: tunnel nodes reach the hub API on TCP 4080 through academy-lab only;
+# status reports active firewalld as an additional firewall.
 # Version 6: the unit loads after nftables.service, so a kept /etc/nftables.conf beginning with
 # "flush ruleset" can't clear these rules at boot; status names a second firewall (a table that
 # drops forwarded packets, which stops containers) and an unconfirmed or older confirm.
@@ -44,7 +48,10 @@
 #   LAB_DOOR_PORT   the portal's door for lab nodes in the private network (default 4443)
 #   HOST_PROBE_PORT the host probe's port (ADR 0446, default 9100), open only to the admin console:
 #                   ADMIN_ADDRS, or PORTAL_ADDRS while the console shares the portal's machine
-#   LIVE_ADDRS MONITOR_SERVERS   only for the server status (deploy/update.sh's host_probe_list)
+#   LIVE_ADDRS MONITOR_SERVERS   for the server status (deploy/update.sh's host_probe_list); LIVE_ADDRS also
+#                   reach the console's HOST_UPDATE_PORT
+#   HOST_UPDATE_PORT where the console hands the servers' update helpers their orders (the console's ADR 0029,
+#                   default 9101), open on the console's machine to every other server named here
 #   RTC_TCP_PORTS   an rtc machine's media ports for everyone, TCP (default "7881": ICE over TCP)
 #   RTC_UDP_PORTS   the same, UDP, single ports or ranges (default "3478 50000-60000 30000-40000": TURN,
 #                   ICE and TURN's relays, as deploy/livekit.yaml has them); signalling comes over 443
@@ -67,7 +74,7 @@ umask 077
 # (ADR 0007; installer-e2e.sh of the portal fails when they differ). The installers put it in /usr/local/sbin
 # when the one there has a lower version: raise it with every change. The portal's deploy checks the version
 # against its ACADEMY_NETWORK_MIN (deploy/update.sh).
-ACADEMY_NETWORK_VERSION=6
+ACADEMY_NETWORK_VERSION=8
 [ "${1:-}" != version ] || { echo "$ACADEMY_NETWORK_VERSION"; exit 0; }
 
 ROLES_FILE=${ACADEMY_ROLES_FILE:-/etc/academy/roles.env}
@@ -112,6 +119,7 @@ load() {
   [ -f "$ROLES_FILE" ] || die "no $ROLES_FILE: the installer writes it with the addresses of every role"
   ACADEMY_ROLES="" THIS_ADDR="" PORTAL_ADDRS="" ADMIN_ADDRS="" WEB_ADDRS="" DB_ADDRS="" LAB_ADDRS="" DB_CLIENTS=""
   DB_PORT="" REDIS_TLS_PORT="" ADMIN_SSH_FROM="" SSH_PORT="" PUBLIC_PORTS="" LAB_NODES="" LAB_DOOR_PORT="" HOST_PROBE_PORT=""
+  LIVE_ADDRS="" HOST_UPDATE_PORT=""
   RTC_TCP_PORTS="" RTC_UDP_PORTS="" RTC_ADDRS="" RTC_REDIS_PORT="" TURN_TCP_PORTS="" TURN_UDP_PORTS=""
   # shellcheck disable=SC1090
   . "$ROLES_FILE"
@@ -127,6 +135,7 @@ load() {
   LAB_NODES=${LAB_NODES:-internal}
   LAB_DOOR_PORT=${LAB_DOOR_PORT:-4443}
   HOST_PROBE_PORT=${HOST_PROBE_PORT:-9100}
+  HOST_UPDATE_PORT=${HOST_UPDATE_PORT:-9101}
   RTC_TCP_PORTS=${RTC_TCP_PORTS:-7881}
   RTC_UDP_PORTS=${RTC_UDP_PORTS:-3478 50000-60000 30000-40000}
   TURN_TCP_PORTS=${TURN_TCP_PORTS:-3478 5349}
@@ -147,6 +156,7 @@ load() {
   list_ok DB_ADDRS "$DB_ADDRS" "$addr_re"
   list_ok LAB_ADDRS "$LAB_ADDRS" "$addr_re"
   list_ok RTC_ADDRS "$RTC_ADDRS" "$addr_re"
+  list_ok LIVE_ADDRS "$LIVE_ADDRS" "$addr_re"
   list_ok DB_CLIENTS "$DB_CLIENTS" "$addr_re"
   list_ok ADMIN_SSH_FROM "$ADMIN_SSH_FROM" "$net_re"
   ports_ok DB_PORT "$DB_PORT"
@@ -155,6 +165,7 @@ load() {
   ports_ok PUBLIC_PORTS "$PUBLIC_PORTS"
   ports_ok LAB_DOOR_PORT "$LAB_DOOR_PORT"
   ports_ok HOST_PROBE_PORT "$HOST_PROBE_PORT"
+  ports_ok HOST_UPDATE_PORT "$HOST_UPDATE_PORT"
   ranges_ok RTC_TCP_PORTS "$RTC_TCP_PORTS"
   ranges_ok RTC_UDP_PORTS "$RTC_UDP_PORTS"
   ranges_ok TURN_TCP_PORTS "$TURN_TCP_PORTS"
@@ -217,6 +228,7 @@ EOF
   if has portal && [ "$LAB_NODES" = wireguard ]; then
     # The lab nodes' hub (ADR 0213): nodes may sit anywhere; WireGuard lets in only known keys.
     printf '    udp dport 51820 accept\n'
+    printf '    iifname "academy-lab" tcp dport 4080 accept\n'
   elif has portal && [ -n "$LAB_ADDRS" ]; then
     # The door for lab nodes in the private network: only from the lab nodes.
     printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "$LAB_ADDRS")" "$LAB_DOOR_PORT"
@@ -234,6 +246,14 @@ EOF
     # The host probe (ADR 0446): the admin console reads it, with its client certificate (its ADR 0001),
     # from the console's servers only; while the console shares the portal's machine, that is PORTAL_ADDRS.
     printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "${ADMIN_ADDRS:-$PORTAL_ADDRS}")" "$HOST_PROBE_PORT"
+  fi
+  if has admin; then
+    # The servers' update helpers fetch the orders a person sent in the console (its ADR 0029): from every other
+    # server named in roles.env, on HOST_UPDATE_PORT only. The console answers only probe certificates it pinned.
+    local servers
+    # shellcheck disable=SC2086
+    servers=$(printf '%s\n' $PORTAL_ADDRS $WEB_ADDRS $DB_ADDRS $LAB_ADDRS $RTC_ADDRS $LIVE_ADDRS | grep -vxF "$THIS_ADDR" | sort -u || true)
+    [ -z "$servers" ] || printf '    ip saddr %s tcp dport %s accept\n' "$(nft_set "$servers")" "$HOST_UPDATE_PORT"
   fi
   if has db && [ -n "$DB_CLIENTS" ]; then
     # PostgreSQL and Redis (TLS) from the portal, console and website servers only; Redis's plain port stays shut.
@@ -390,8 +410,12 @@ live_foreign_tables() {
 # The installers and updates show it (they never load rules themselves).
 cmd_status() {
   load
-  if one_machine; then say "one machine for all roles: no firewall of academy-network needed"; return 0; fi
   local todo=0 tables
+  if systemctl is-active --quiet firewalld 2>/dev/null; then
+    warn "firewalld is active too: both firewalls must allow the required ports. Check its active zones; academy-network does not change it" 2>&1
+    todo=1
+  fi
+  if one_machine; then say "one machine for all roles: no firewall of academy-network needed"; return "$todo"; fi
   if nft list table inet academy >/dev/null 2>&1; then
     say "the rules are loaded"
   else

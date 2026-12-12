@@ -3,7 +3,11 @@
 # this server's private address, TLS 1.3 only, answering only the admin console's probe client
 # certificate. The console's server status shows what it reads; its install.sh sets the probe up on
 # its own machine, and this script on every other one. The same script on every server: portal, database, lab, console,
-# website, live. Nothing of ours runs here but a timer that writes the commits of /opt/academy.
+# website, live. Nothing of ours runs here but two timers, both as the probe's user: one writes the commits of
+# /opt/academy, the other (the console's ADR 0027) the installed Debian packages, the updates waiting and whether
+# a restart is due, so the console's security watch covers every server. Neither changes anything on the server.
+# Beside it, host-update.sh (the console's ADR 0029) lets the console send exactly chosen updates; this script
+# installs it when it lies in the same folder (HOST_UPDATE_CONSOLE: the console's address, else roles.env's).
 #
 #   install.sh [--listen <private address>] [--client-cert <file>] [--port 9100]
 #   install.sh --remove
@@ -86,6 +90,72 @@ mv -f "\$tmp" "\$out"
 EOF
 }
 
+# The package facts (the console's ADR 0027), once an hour: every installed Debian source package with its
+# version (the names Debian's advisories use), each update apt offers with its origin (security or not), whether
+# a restart is due, and the versions of docker, containerd and gVisor where they are. Only reads: apt-get
+# simulates (-s) without a lock and without its cache files, so it runs as the probe's user in a read-only system.
+# The package lists are as fresh as the system's daily apt update left them. Names and versions that don't look
+# like Debian's are left out.
+packages_script() {
+  cat <<'EOF'
+#!/bin/sh
+set -eu
+out=${1:?the facts file}
+tmp=$out.tmp
+# Without intervals: Debian 12's mawk doesn't know them. The lengths are checked apart.
+NAME='^[a-z0-9][a-z0-9.+-]*$'
+VERSION='^[A-Za-z0-9.+~:-]+$'
+# A component's version, when it looks like one.
+component() {
+  if printf '%s\n' "$2" | grep -Eq "$VERSION" && [ ${#2} -le 120 ]; then
+    printf 'academy_host_component_info{name="%s",version="%s"} 1\n' "$1" "$2"
+  fi
+}
+{
+  echo '# HELP academy_host_package_info An installed Debian source package and its version.'
+  echo '# TYPE academy_host_package_info gauge'
+  dpkg-query -W -f='${db:Status-Abbrev}\t${source:Package}\t${source:Version}\n' 2>/dev/null |
+    awk -F'\t' -v n="$NAME" -v v="$VERSION" '$1 ~ /^ii/ && $2 ~ n && length($2) <= 100 && $3 ~ v && length($3) <= 120 &&
+      !seen[$2 "\t" $3]++ { printf "academy_host_package_info{name=\"%s\",version=\"%s\"} 1\n", $2, $3 }'
+  echo '# HELP academy_host_update_info An update apt offers: the package, its source package, its version now and the new one, where from.'
+  echo '# TYPE academy_host_update_info gauge'
+  # Each binary package's source package: Debian's advisories name the source (libssl3t64 is openssl's).
+  dpkg-query -W -f='${Package}\t${source:Package}\n' > "$tmp.src" 2>/dev/null || : > "$tmp.src"
+  LC_ALL=C apt-get -s -o Debug::NoLocking=1 -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache= dist-upgrade 2>/dev/null |
+    sed -nE 's/^Inst ([^ ]+) (\[([^]]+)\] )?\(([^ ]+) (.*) \[[^]]*\]\).*$/\1\t\3\t\4\t\5/p' |
+    awk -F'\t' -v n="$NAME" -v v="$VERSION" -v map="$tmp.src" '
+      BEGIN { while ((getline line < map) > 0) { split(line, f, "\t"); src[f[1]] = f[2] } }
+      $1 ~ n && length($1) <= 100 && $3 ~ v && length($3) <= 120 && ($2 == "" || ($2 ~ v && length($2) <= 120)) {
+      origin = $4; gsub(/[^A-Za-z0-9.:\/, _-]/, "", origin); origin = substr(origin, 1, 120)
+      security = (origin ~ /[Ss]ecurity/) ? 1 : 0
+      source = ($1 in src && src[$1] ~ n && length(src[$1]) <= 100) ? src[$1] : $1
+      printf "academy_host_update_info{package=\"%s\",source=\"%s\",installed=\"%s\",candidate=\"%s\",origin=\"%s\",security=\"%d\"} 1\n", $1, source, $2, $3, origin, security
+      all++; sec += security }
+      END {
+        print "# HELP academy_host_updates_pending The updates apt offers, all and those from a security origin."
+        print "# TYPE academy_host_updates_pending gauge"
+        printf "academy_host_updates_pending{kind=\"all\"} %d\nacademy_host_updates_pending{kind=\"security\"} %d\n", all, sec }'
+  rm -f "$tmp.src"
+  echo '# HELP academy_host_reboot_required 1 when the system asks for a restart after an update.'
+  echo '# TYPE academy_host_reboot_required gauge'
+  if [ -e /run/reboot-required ] || [ -e /var/run/reboot-required ]; then echo 'academy_host_reboot_required 1'; else echo 'academy_host_reboot_required 0'; fi
+  echo '# HELP academy_host_component_info A component outside Debian: docker, containerd, gVisor (runsc).'
+  echo '# TYPE academy_host_component_info gauge'
+  # Docker's packages carry an epoch and a build suffix (5:27.3.1-1~debian.13~trixie): the version is 27.3.1.
+  for p in docker-ce:docker containerd.io:containerd; do
+    v=$(dpkg-query -W -f='${Version}' "${p%%:*}" 2>/dev/null | sed -E 's/^[0-9]+://; s/-[^-]*$//') || v=""
+    component "${p#*:}" "$v"
+  done
+  v=$(runsc --version 2>/dev/null | sed -n 's/^runsc version //p' | head -1) || v=""
+  component runsc "$v"
+  echo '# HELP academy_host_packages_timestamp_seconds When these package facts were written.'
+  echo '# TYPE academy_host_packages_timestamp_seconds gauge'
+  echo "academy_host_packages_timestamp_seconds $(date +%s)"
+} > "$tmp"
+mv -f "$tmp" "$out"
+EOF
+}
+
 facts_units() {
   cat > "$SYSTEMD_DIR/academy-host-probe-facts.service" <<EOF
 # Written by the host probe's install.sh (ADR 0446).
@@ -116,10 +186,60 @@ WantedBy=timers.target
 EOF
 }
 
+# The package facts' units (the console's ADR 0027): once an hour, and soon after dpkg changed anything (an
+# update by hand or by unattended-upgrades), as the probe's user, without network and with a read-only system.
+packages_units() {
+  cat > "$SYSTEMD_DIR/academy-host-probe-packages.service" <<EOF
+# Written by the host probe's install.sh (the console's ADR 0027).
+[Unit]
+Description=Academy host probe: the installed packages and the updates waiting
+
+[Service]
+Type=oneshot
+User=prometheus
+ExecStart=$LIB/packages.sh $TEXTFILE/academy-packages.prom
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$TEXTFILE
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+EOF
+  cat > "$SYSTEMD_DIR/academy-host-probe-packages.timer" <<EOF
+# Written by the host probe's install.sh (the console's ADR 0027).
+[Unit]
+Description=Academy host probe: the installed packages, every hour
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1h
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+  cat > "$SYSTEMD_DIR/academy-host-probe-packages.path" <<EOF
+# Written by the host probe's install.sh (the console's ADR 0027).
+[Unit]
+Description=Academy host probe: the installed packages again after dpkg changed them
+
+[Path]
+PathChanged=/var/lib/dpkg/status
+Unit=academy-host-probe-packages.service
+
+[Install]
+WantedBy=paths.target
+EOF
+}
+
 remove() {
   log "Host probe: removing"
-  systemctl disable --now academy-host-probe-facts.timer >/dev/null 2>&1 || true
-  rm -f "$SYSTEMD_DIR/academy-host-probe-facts.service" "$SYSTEMD_DIR/academy-host-probe-facts.timer" "$TEXTFILE/academy.prom"
+  systemctl disable --now academy-host-probe-facts.timer academy-host-probe-packages.timer academy-host-probe-packages.path >/dev/null 2>&1 || true
+  rm -f "$SYSTEMD_DIR/academy-host-probe-facts.service" "$SYSTEMD_DIR/academy-host-probe-facts.timer" "$TEXTFILE/academy.prom" \
+    "$SYSTEMD_DIR/academy-host-probe-packages.service" "$SYSTEMD_DIR/academy-host-probe-packages.timer" \
+    "$SYSTEMD_DIR/academy-host-probe-packages.path" "$TEXTFILE/academy-packages.prom"
+  [ ! -x "$LIB/host-update" ] || "$LIB/host-update" --remove || true
   rm -rf "$LIB" "$CONF"
   systemctl daemon-reload
   if dpkg -s prometheus-node-exporter >/dev/null 2>&1; then
@@ -194,11 +314,15 @@ main() {
   install -d -m 0755 "$LIB"
   facts_script > "$LIB/facts.sh"
   chmod 0755 "$LIB/facts.sh"
+  packages_script > "$LIB/packages.sh"
+  chmod 0755 "$LIB/packages.sh"
   install -d -m 0755 -o prometheus -g prometheus "$TEXTFILE"
   facts_units
+  packages_units
   systemctl daemon-reload
-  systemctl enable --now academy-host-probe-facts.timer >/dev/null
+  systemctl enable --now academy-host-probe-facts.timer academy-host-probe-packages.timer academy-host-probe-packages.path >/dev/null
   systemctl start academy-host-probe-facts.service || warn "the facts didn't run: journalctl -u academy-host-probe-facts" 2>&1
+  systemctl start academy-host-probe-packages.service || warn "the package facts didn't run: journalctl -u academy-host-probe-packages" 2>&1
   systemctl enable prometheus-node-exporter >/dev/null 2>&1 || true
   systemctl restart prometheus-node-exporter
   sleep 2
@@ -207,6 +331,15 @@ main() {
   # Without the client certificate nobody gets an answer.
   if command -v curl >/dev/null && curl -sk --noproxy '*' --max-time 5 -o /dev/null "https://$listen:$port/metrics"; then
     die "the probe answered without a client certificate: check $CONF/web.yml"
+  fi
+  # The update helper (the console's ADR 0029), where it lies beside this script.
+  local here
+  here=$(dirname "$(readlink -f "$0")")
+  if [ -f "$here/host-update.sh" ]; then
+    bash "$here/host-update.sh" --install ${HOST_UPDATE_CONSOLE:+--console "$HOST_UPDATE_CONSOLE"} ||
+      warn "the update helper isn't installed (above): the console can't send this server updates" 2>&1
+  else
+    say "update helper: copy host-update.sh beside this script and run it again, so the console can send updates"
   fi
   say "probe: https://$listen:$port/metrics, only with the console's client certificate"
   say "its certificate: $(openssl x509 -in "$CONF/server.crt" -noout -fingerprint -sha256 | sed 's/^.*=//')"

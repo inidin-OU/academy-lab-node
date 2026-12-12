@@ -181,9 +181,10 @@ describe("the firewall: academy-network is the node's only one (the console's AD
     );
   });
 
-  it("carries academy-network 6: it loads after nftables.service and has status", () => {
+  it("carries academy-network 7: it loads after nftables.service, has status, opens the console's update port", () => {
     const tool = read("deploy/academy-network");
-    expect(tool).toMatch(/^ACADEMY_NETWORK_VERSION=6$/m);
+    expect(tool).toMatch(/^ACADEMY_NETWORK_VERSION=8$/m);
+    expect(tool).toContain('"$HOST_UPDATE_PORT"');
     expect(tool).toMatch(/^After=nftables\.service$/m);
     expect(tool).toContain("status) cmd_status ;;");
   });

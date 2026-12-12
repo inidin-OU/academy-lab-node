@@ -49,7 +49,7 @@
     {
       "file": "deploy/academy-network",
       "from": "deploy/academy-network",
-      "sha256": "b97222799419fba6f3bc83e8b80f2bda3a8e70564361658f83ecb53453763413"
+      "sha256": "afc40f8fa711bcb0e51efcdee1bc14b040fceb1044a408cc2b60f0fffc216e3c"
     },
     {
       "file": "deploy/answers.sh",
@@ -64,7 +64,7 @@
     {
       "file": "deploy/host-probe/install.sh",
       "from": "deploy/host-probe/install.sh",
-      "sha256": "0075d31b14f820b83f8407fa910588c1865b1201da528f0f8da481a2454b584e"
+      "sha256": "e0d337de0dd9e7e5a7b0996c7e19e601c083a685224426d090c14d44d0eb14bd"
     },
     {
       "file": "deploy/ui.sh",
@@ -165,6 +165,11 @@
       "file": "test/lines-check.test.ts",
       "from": "apps/api/test/lines-check.test.ts",
       "sha256": "c3d01cc8efc534e1a59e4250c143469dbd72b5cd9a79a2f1d1310142ea479fb1"
+    },
+    {
+      "file": "deploy/host-probe/host-update.sh",
+      "from": "deploy/host-probe/host-update.sh",
+      "sha256": "a1af21815d08992b206f762bc76557b882e19ae19d478c0683200e1bc7aa741a"
     }
   ]
 }
