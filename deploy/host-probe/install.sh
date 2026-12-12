@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The host probe (ADR 0001 here; the portal's ADR 0446, 0449): Debian's prometheus-node-exporter on
+# The host probe (ADR 0001 here; the portal's ADR 0446, 0449): node_exporter on
 # this server's private address, TLS 1.3 only, answering only the admin console's probe client
 # certificate. The console's server status shows what it reads; its install.sh sets the probe up on
 # its own machine, and this script on every other one. The same script on every server: portal, database, lab, console,
@@ -15,7 +15,13 @@
 # --listen defaults to THIS_ADDR of /etc/academy/roles.env. The client certificate comes from
 # --client-cert (the console's /etc/academy/admin/host-probe/client.crt, copied to the server) or
 # from CLIENT_CERT_B64 below. Running it again repairs; the probe keeps its own key and certificate
-# (the console pinned it at first contact).
+# (the console pinned its key at first contact). The certificate lives a year; probe-cert.sh beside this script
+# renews it before it runs out and takes the console's next certificates (the console's ADR 0031).
+#
+# node_exporter is the upstream release pinned below (the portal's ADR 0625, post-quantum 3a-3), not Debian's package:
+# a build with Go 1.27 or later, the first Go that can show an ML-DSA certificate. Its archive is checked against
+# the SHA-256 below before anything of it is used; it runs as our own unit under the package's old name
+# (prometheus-node-exporter.service), as the user prometheus. Debian's package is removed when it is there.
 #
 # This file exists in both repositories, byte for byte (the console's deploy/host-probe/ and the portal's): the
 # portal's copy is for the servers that have only the portal's checkout, lab nodes, media and TURN servers,
@@ -25,12 +31,19 @@ umask 022
 
 CLIENT_CERT_B64=""
 
+# node_exporter: the upstream release and the SHA-256 of its archives (sha256sums.txt of the release). Built with
+# go1.27.4 (go version -m). Raise it only to a release built with Go 1.27 or later.
+NODE_EXPORTER_VERSION=1.13.0
+NODE_EXPORTER_SHA256_AMD64=f6a6c72ee04fd6537efede3900ea45385eeade513c99de60d607d4b1611f8e6e
+NODE_EXPORTER_SHA256_ARM64=01f65e7ab3e1f7c04e167fbe097968609eebc9d54cbe523b71d101b830f5d54a
+
 CONF=${HOST_PROBE_CONF:-/etc/prometheus/academy-probe}
 TEXTFILE=${HOST_PROBE_TEXTFILE:-/var/lib/prometheus/node-exporter}
 DEFAULTS=${HOST_PROBE_DEFAULTS:-/etc/default/prometheus-node-exporter}
 SYSTEMD_DIR=${SYSTEMD_DIR:-/etc/systemd/system}
 LIB=${HOST_PROBE_LIB:-/usr/local/lib/academy-host-probe}
 ROLES_FILE=${ACADEMY_ROLES_FILE:-/etc/academy/roles.env}
+BIN=${HOST_PROBE_BIN:-/usr/local/lib/academy-host-probe/node_exporter}
 
 # Status lines and the run's verdict (log, say, ok, warn, err, fail): deploy/ui.sh, ADR 0626.
 # shellcheck source=deploy/ui.sh
@@ -233,6 +246,87 @@ WantedBy=paths.target
 EOF
 }
 
+# The pinned node_exporter, once per release: the archive checked against its SHA-256 first, then its binary
+# into $BIN. Nothing is used from an archive that doesn't match.
+install_exporter() {
+  local arch sum tmp name
+  case $(uname -m) in
+    x86_64) arch=amd64 sum=$NODE_EXPORTER_SHA256_AMD64 ;;
+    aarch64) arch=arm64 sum=$NODE_EXPORTER_SHA256_ARM64 ;;
+    *) die "no node_exporter build pinned for $(uname -m)" ;;
+  esac
+  if [ -x "$BIN" ] && [ "$(cat "$BIN.release" 2>/dev/null)" = "$NODE_EXPORTER_VERSION $sum" ]; then return 0; fi
+  name=node_exporter-$NODE_EXPORTER_VERSION.linux-$arch
+  tmp=$(mktemp -d)
+  curl -fsSL --proto '=https' --max-time 300 -o "$tmp/$name.tar.gz" \
+    "https://github.com/prometheus/node_exporter/releases/download/v$NODE_EXPORTER_VERSION/$name.tar.gz" ||
+    { rm -rf "$tmp"; die "node_exporter $NODE_EXPORTER_VERSION could not be downloaded"; }
+  (cd "$tmp" && printf '%s  %s\n' "$sum" "$name.tar.gz" | sha256sum -c --quiet -) ||
+    { rm -rf "$tmp"; die "node_exporter $NODE_EXPORTER_VERSION: the archive's SHA-256 is not the pinned one"; }
+  tar -xzf "$tmp/$name.tar.gz" -C "$tmp" "$name/node_exporter" || { rm -rf "$tmp"; die "node_exporter: the archive could not be unpacked"; }
+  install -d -m 0755 "$(dirname "$BIN")"
+  install -m 0755 "$tmp/$name/node_exporter" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+  printf '%s %s\n' "$NODE_EXPORTER_VERSION" "$sum" > "$BIN.release"
+  rm -rf "$tmp"
+  say "node_exporter $NODE_EXPORTER_VERSION ($("$BIN" --version 2>&1 | sed -n 's/.*go version: *\(go[0-9.]*\).*/\1/p' | head -1))"
+}
+
+# Our unit under the package's name, so everything that names it (the probe's facts, the update helper, the console's
+# hints) stays true. The arguments come from $DEFAULTS, as with the package.
+exporter_unit() {
+  cat > "$SYSTEMD_DIR/prometheus-node-exporter.service" <<EOF
+# Written by the host probe's install.sh (the portal's ADR 0625): the pinned upstream node_exporter.
+[Unit]
+Description=Academy host probe: node_exporter $NODE_EXPORTER_VERSION (TLS 1.3, the console's client certificate only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=prometheus
+Group=prometheus
+EnvironmentFile=$DEFAULTS
+ExecStart=$BIN \$ARGS
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+# The probe's user: the package's when it made one, else our own of the same name.
+probe_user() {
+  id -u prometheus >/dev/null 2>&1 && return 0
+  useradd --system --no-create-home --home-dir /var/lib/prometheus --shell /usr/sbin/nologin prometheus ||
+    die "the user prometheus could not be made"
+}
+
+# Debian's package, when it is there: stopped and removed (not purged: its user and the probe's files stay). Our unit
+# in $SYSTEMD_DIR takes its name.
+drop_package() {
+  dpkg -s prometheus-node-exporter >/dev/null 2>&1 || return 0
+  systemctl stop prometheus-node-exporter >/dev/null 2>&1 || true
+  DEBIAN_FRONTEND=noninteractive apt-get remove -y -qq prometheus-node-exporter >/dev/null ||
+    die "Debian's prometheus-node-exporter could not be removed"
+  say "Debian's prometheus-node-exporter removed: the pinned node_exporter $NODE_EXPORTER_VERSION takes its place"
+}
+
+# A new key for the probe: ML-DSA-65 (post-quantum 3a-3) in the seed-only form, the only one Go reads (go1.27's
+# x509 refuses OpenSSL's default "seed and expanded key"). Its PKCS#8 is then exactly 54 bytes; any other is refused.
+# An OpenSSL older than 3.5 can't make it: the probe gets a P-256 key, and probe-cert.sh moves it on once it can.
+new_probe_key() {
+  if openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only -out "$1" 2>/dev/null &&
+    [ "$(sed '1d;$d' "$1" | base64 -d | wc -c)" -eq 54 ]; then
+    return 0
+  fi
+  rm -f "$1"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$1" 2>/dev/null || { rm -f "$1"; return 1; }
+  warn "this server's OpenSSL is older than 3.5: the probe gets a P-256 key, not a post-quantum one" 2>&1
+}
+
 remove() {
   log "Host probe: removing"
   systemctl disable --now academy-host-probe-facts.timer academy-host-probe-packages.timer academy-host-probe-packages.path >/dev/null 2>&1 || true
@@ -240,6 +334,8 @@ remove() {
     "$SYSTEMD_DIR/academy-host-probe-packages.service" "$SYSTEMD_DIR/academy-host-probe-packages.timer" \
     "$SYSTEMD_DIR/academy-host-probe-packages.path" "$TEXTFILE/academy-packages.prom"
   [ ! -x "$LIB/host-update" ] || "$LIB/host-update" --remove || true
+  systemctl disable --now prometheus-node-exporter >/dev/null 2>&1 || true
+  rm -f "$SYSTEMD_DIR/prometheus-node-exporter.service"
   rm -rf "$LIB" "$CONF"
   systemctl daemon-reload
   if dpkg -s prometheus-node-exporter >/dev/null 2>&1; then
@@ -279,25 +375,22 @@ main() {
   openssl x509 -in "$client" -noout 2>/dev/null || die "the client certificate isn't a certificate"
 
   log "Host probe on $listen:$port"
-  if ! dpkg -s prometheus-node-exporter >/dev/null 2>&1; then
-    # The package starts its service right away, on every address and without TLS: not before the
-    # settings below are in place (policy-rc.d keeps it from starting during the installation).
-    local policy=""
-    if [ ! -e /usr/sbin/policy-rc.d ]; then
-      printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d && policy=1
-    fi
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends prometheus-node-exporter openssl dbus >/dev/null ||
-      { [ -z "$policy" ] || rm -f /usr/sbin/policy-rc.d; die "prometheus-node-exporter could not be installed"; }
-    [ -z "$policy" ] || rm -f /usr/sbin/policy-rc.d
-  fi
-  id -u prometheus >/dev/null 2>&1 || die "the package made no user prometheus"
+  # Nothing listens before the settings below are in place: the unit is written and started only at the end.
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssl dbus curl ca-certificates >/dev/null ||
+    die "openssl, dbus and curl could not be installed"
+  install_exporter
+  drop_package
+  probe_user
 
   install -d -m 0750 -o root -g prometheus "$CONF"
-  # The probe's own key and certificate: kept as long as they name this address (the portal pins it).
+  # The probe's own key and certificate: kept as long as they name this address (the console pins its key). A year;
+  # probe-cert.sh renews it with the same key before it runs out (the console's ADR 0031). A new one is ML-DSA-65 (P-256 with an OpenSSL older than 3.5); an
+  # older EC key moves to ML-DSA-65 through probe-cert.sh's announced next key, never by a new pin.
   if ! openssl x509 -in "$CONF/server.crt" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:$listen\$"; then
-    openssl req -x509 -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 3650 \
-      -keyout "$CONF/server.key" -out "$CONF/server.crt" -subj "/CN=$(hostname) host probe" \
-      -addext "subjectAltName=IP:$listen" -addext "extendedKeyUsage=serverAuth" 2>/dev/null
+    new_probe_key "$CONF/server.key" || die "the probe's key could not be made (openssl)"
+    openssl req -x509 -new -key "$CONF/server.key" -days 365 -out "$CONF/server.crt" -subj "/CN=$(hostname) host probe" \
+      -addext "subjectAltName=IP:$listen" -addext "extendedKeyUsage=serverAuth" 2>/dev/null ||
+      die "the probe's certificate could not be made"
     say "new probe certificate for $listen (the portal accepts it at first contact; after a reinstall: \"accept the new certificate\" in the console)"
   fi
   chown root:prometheus "$CONF/server.key" "$CONF/server.crt"
@@ -319,6 +412,7 @@ main() {
   install -d -m 0755 -o prometheus -g prometheus "$TEXTFILE"
   facts_units
   packages_units
+  exporter_unit
   systemctl daemon-reload
   systemctl enable --now academy-host-probe-facts.timer academy-host-probe-packages.timer academy-host-probe-packages.path >/dev/null
   systemctl start academy-host-probe-facts.service || warn "the facts didn't run: journalctl -u academy-host-probe-facts" 2>&1
@@ -332,9 +426,14 @@ main() {
   if command -v curl >/dev/null && curl -sk --noproxy '*' --max-time 5 -o /dev/null "https://$listen:$port/metrics"; then
     die "the probe answered without a client certificate: check $CONF/web.yml"
   fi
-  # The update helper (the console's ADR 0029), where it lies beside this script.
+  # The certificates' rotation (the console's ADR 0031) and the update helper (its ADR 0029), where they lie beside.
   local here
   here=$(dirname "$(readlink -f "$0")")
+  if [ -f "$here/probe-cert.sh" ]; then
+    bash "$here/probe-cert.sh" --install && "$LIB/probe-cert" rotate || warn "the probe's certificates won't renew by themselves (above)" 2>&1
+  else
+    warn "probe-cert.sh isn't beside this script: the probe's certificate won't renew by itself (it lives a year)" 2>&1
+  fi
   if [ -f "$here/host-update.sh" ]; then
     bash "$here/host-update.sh" --install ${HOST_UPDATE_CONSOLE:+--console "$HOST_UPDATE_CONSOLE"} ||
       warn "the update helper isn't installed (above): the console can't send this server updates" 2>&1

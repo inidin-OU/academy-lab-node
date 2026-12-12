@@ -1,3 +1,4 @@
+/** Shared validation and endpoint paths for the portal and its lab agents. */
 import { z } from "zod";
 
 /**
@@ -25,6 +26,7 @@ export const MODEL_BRIDGE_PROTOCOL = 2;
 /** A session's exec with `argv` (ADR 0558) goes only to nodes of this version or later; older ones get none. */
 export const EXEC_ARGV_PROTOCOL = 3;
 
+/** Portal endpoints used by a node for heartbeats, leased work, builds and model requests. */
 export const nodePaths = {
   heartbeat: "/v1/lab-nodes/heartbeat",
   claim: "/v1/lab-nodes/claim",
@@ -39,6 +41,12 @@ export const nodePaths = {
   /** Remote nodes (ADR 0213): joining with a join token (the node installs from its own repository). */
   join: "/v1/lab-nodes/join",
   /**
+   * In the private network (the portal's ADR 0617): the lab CAs the door's certificate may be signed by (a bundle while
+   * the CA rotates), fetched by the node with its token; and the node's next dispatch certificate, which the API pins.
+   */
+  trust: "/v1/lab-nodes/trust",
+  dispatchCert: "/v1/lab-nodes/dispatch-cert",
+  /**
    * The model bridge (the portal's ADR 0548): a session's calls to its model, made by the node for it. The only
    * two paths it reaches; the session is named by the node, never by the container.
    */
@@ -48,6 +56,7 @@ export const nodePaths = {
   terminal: "/v1/terminal",
 } as const;
 
+/** Validates the node’s reported compute, memory, execution slots and optional storage metrics. */
 export const NodeCapacitySchema = z.object({
   cpus: z.number().int().min(0).max(4096),
   memTotalMb: z.number().min(0),
@@ -76,6 +85,19 @@ export const NodeStorage = z.object({
   usedMb: z.number().min(0).optional(),
 });
 
+/**
+ * The TLS handshakes a node's agent made since its last heartbeat, per host and agreed group (the post-quantum
+ * overview): the console shows which connections use the hybrid X25519MLKEM768 and which still a classic group.
+ */
+export const TlsHandshake = z.object({
+  host: z.string().max(255),
+  group: z.string().max(40),
+  count: z.number().int().min(1),
+  firstSeen: z.iso.datetime(),
+  lastSeen: z.iso.datetime(),
+});
+
+/** Validates the identity, supported capabilities and capacity a node reports on its heartbeat. */
 export const HeartbeatRequest = z.object({
   /** The agent's release: the lab node repository's commit it was installed from. */
   version: z.string().max(80),
@@ -104,6 +126,8 @@ export const HeartbeatRequest = z.object({
    * it builds environment images on versioned bases and drops those not in `environments`.
    */
   holds: z.boolean().default(false),
+  /** Its TLS handshakes since the last heartbeat, at most 100 (older agents send none). */
+  tls: z.array(TlsHandshake).max(100).optional(),
 });
 
 /**
@@ -121,6 +145,7 @@ export const KeepImages = z
   )
   .max(500);
 
+/** Returns the node’s operating state and the image references it should retain. */
 export const HeartbeatResponse = z.object({
   /** draining: finish what runs, take nothing new. */
   status: z.enum(["active", "draining"]),
@@ -146,6 +171,7 @@ export const JoinRequest = z.union([
   z.object({ wgPublicKey: z.string().max(60) }).strict(),
   z.object({ address: z.string().max(15), dispatchCert: z.string().max(8192) }).strict(),
 ]);
+/** Returns the assigned node identity, its access token and the tunnel or private door settings. */
 export const JoinResponse = z.object({
   node: z.string(),
   token: z.string(),
@@ -153,6 +179,8 @@ export const JoinResponse = z.object({
     .object({
       address: z.string(),
       hubKey: z.string(),
+      /** The node's WireGuard preshared key (ADR 0609): 32 random bytes in base64, handed over only here. */
+      presharedKey: z.string(),
       endpoint: z.string(),
       hubAddress: z.string(),
       apiUrl: z.string(),
@@ -162,6 +190,11 @@ export const JoinResponse = z.object({
   /** In the private network: the door (the API's node paths, TLS) and the lab CA that signed its certificate. */
   door: z.object({ apiUrl: z.string(), ca: z.string(), listen: z.string() }).optional(),
 });
+
+/** The lab CAs the node trusts for the door (ADR 0617): one or more CA certificates (PEM), never a key. */
+export const TrustResponse = z.object({ ca: z.string().max(32768) });
+/** A node's next dispatch certificate (ADR 0617): one certificate for its address, without its key. */
+export const DispatchCertRequest = z.object({ cert: z.string().max(8192) }).strict();
 
 const TestResult = z.object({ name: z.string(), passed: z.boolean(), message: z.string() });
 const HttpResponse = z.object({
@@ -173,6 +206,7 @@ const HttpResponse = z.object({
   body: z.string(),
 });
 
+/** Carries process output, exit and timeout information, test results and optional HTTP responses. */
 export const ExecResult = z.object({
   stdout: z.string(),
   stderr: z.string(),
@@ -183,6 +217,7 @@ export const ExecResult = z.object({
   http: z.array(HttpResponse).optional(),
 });
 
+/** Reports the build status and its bounded diagnostic log. */
 export const BuildOutcome = z.object({ ok: z.boolean(), log: z.string().max(64_000) });
 
 /**
@@ -218,6 +253,7 @@ export const ImageBuildOutcome = z.object({
   packages: z.array(ImagePackage).max(10_000).optional(),
 });
 
+/** Distinguishes a completed execution from an agent error while running the request. */
 export const ExecOutcome = z.union([z.object({ result: ExecResult }), z.object({ error: z.string().max(4000) })]);
 
 /** The first frame a terminal's WebSocket gets on the node. */
@@ -235,6 +271,7 @@ export const TerminalOpenFrame = z.object({
   }),
 });
 
+/** Accepts input or a termination request after the terminal WebSocket has opened. */
 export const TerminalNodeFrame = z.discriminatedUnion("op", [
   z.object({ op: z.literal("input"), data: z.string().max(65_536) }),
   z.object({ op: z.literal("kill") }),
@@ -242,6 +279,7 @@ export const TerminalNodeFrame = z.discriminatedUnion("op", [
 
 /** Sessions on the node's dispatch server (ADR 0184), called by the API with a ticket in this header. */
 export const TICKET_HEADER = "x-academy-ticket";
+/** Builds dispatch endpoints for the lifecycle, files, shell and repository of a hosted session. */
 export const sessionPaths = {
   list: "/v1/sessions",
   one: (id: string) => `/v1/sessions/${id}`,
@@ -259,12 +297,14 @@ export const sessionPaths = {
 
 /** Who commits in the session: name and address in these headers, base64url (a name has any characters). */
 export const GIT_NAME_HEADER = "x-academy-git-name";
+/** Names the request header carrying the session commit author’s encoded email address. */
 export const GIT_EMAIL_HEADER = "x-academy-git-email";
 /** A repository's bundle is at most its limit (ADR 0188). */
 export const GIT_BUNDLE_LIMIT = 210 * 1024 * 1024;
 
 const SessionFiles = z.record(z.string().max(99), z.string().max(1024 * 1024));
 
+/** Validates the requested image, resource limits, services and initial files for a hosted session. */
 export const SessionStartBody = z.object({
   id: z.uuid(),
   image: z.string().max(120),
@@ -305,14 +345,17 @@ export const MODEL_BRIDGE = {
   timeoutMs: 120_000,
 } as const;
 
+/** Lists the services whose data accompanies a saved session state. */
 export const SessionStateBody = z.object({ services: SessionStartBody.shape.services });
 
+/** Carries updated file contents and paths to remove from the active workspace. */
 export const SessionFilesBody = z.object({
   files: SessionFiles,
   removed: z.array(z.string().max(99)).max(1000).default([]),
 });
 /** An exec's argument array (ADR 0558): at most this many items, each at most this many bytes. */
 export const EXEC_ARGV_ITEMS = 64;
+/** Maximum UTF-8 bytes accepted for one argument of a direct session command. */
 export const EXEC_ARG_BYTES = 4096;
 const ExecArg = z
   .string()
@@ -341,6 +384,7 @@ export const SessionExecBody = z.union([
     })
     .strict(),
 ]);
+/** Validates the dispatch ticket, terminal geometry and optional command when opening a shell. */
 export const SessionShellFrame = z.object({
   ticket: z.string().max(2000),
   cols: z.number().int().min(10).max(500),

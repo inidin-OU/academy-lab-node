@@ -63,19 +63,40 @@ describe("the private network by default, WireGuard only when asked", () => {
     expect(node).toContain('"$api/v1/lab-nodes/join"');
   });
 
-  it("makes the dispatch key on the node, root only, and sends only the certificate", () => {
+  it("writes the tunnel's preshared key from the join's answer into the root-only configuration (ADR 0006)", () => {
+    expect(node).toContain("psk=$(get presharedKey 2>/dev/null || true)");
+    expect(node).toContain("[[ $psk =~ ^[A-Za-z0-9+/]{43}=$ ]]");
     expect(node).toMatch(
-      /\(umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 -subj "\/CN=\$LAB_NODE_ADDR" \\\n\s+-addext "subjectAltName=IP:\$LAB_NODE_ADDR" -addext "basicConstraints=critical,CA:FALSE"/,
+      /\(umask 077 && cat > "\/etc\/wireguard\/\$wg_name\.conf" <<EOF[\s\S]*?PublicKey = \$\(get hubKey\)\n\$psk_line\n/,
     );
-    expect(node).toContain('chmod 600 "$tls_key.new"');
+    // The key is in the configuration only: never shown, and forgotten with the answer.
+    expect(node).not.toMatch(/say [^\n]*\$psk\b/);
+    expect(node).toContain('answer="" psk="" psk_line=""');
+    // A must since ADR 0007: an answer without a valid key is refused, never a tunnel without one.
+    expect(node).toContain(
+      "[[ $psk =~ ^[A-Za-z0-9+/]{43}=$ ]] || die \"the portal's answer has no valid preshared key for the tunnel",
+    );
+    expect(node).not.toMatch(/runs without it/);
+  });
+
+  it("makes the dispatch key on the node, root only, and sends only the certificate", () => {
+    // ML-DSA-65 by the agent's Node (ADR 0008); lab-cert.mjs writes the key root only (0600).
+    expect(node).toContain(
+      'lab_cert make "${LAB_DISPATCH_KEY_ALG:-ml-dsa-65}" "$LAB_NODE_ADDR" 90 "$tls_key.new" "$tls_cert.new"',
+    );
+    expect(node).toContain('install -m 644 "$here/lab-cert.mjs" "$home/lab-cert.mjs"');
+    expect(node).toContain('fingerprint=$(lab_cert fingerprint "$tls_cert.new")');
+    expect(node).toContain('lab_cert check-ca "$ca_file.new"');
     expect(node).toContain(`JSON.stringify({address:process.env.LAB_NODE_ADDR,dispatchCert:c}))' "$tls_cert.new"`);
     expect(node).not.toMatch(/dispatchCert:[^}]*tls_key/);
   });
 
   it("trusts only the lab CA through the door, and clears what the registry of before left", () => {
-    expect(node).toContain('curl_ca=(--cacert "$ca_file")');
-    for (const call of node.split("\n").filter((l) => /curl -[fsS]+ .*LAB_(AGENT_API_URL|DOOR_URL)/.test(l)))
-      expect(call, call).toContain('"${curl_ca[@]}"');
+    expect(node).toContain('call_ca=(--ca "$ca_file")');
+    expect(node).toContain('api_call() { "$node" "$here/lab-call.mjs" "$@" "${call_ca[@]}"; }');
+    // Every call to the API goes through lab-call.mjs (TLS 1.3, hybrid key exchange; ADR 0006), never curl.
+    expect(node).not.toMatch(/curl [^\n]*(LAB_AGENT_API_URL|LAB_DOOR_URL|\$api\/)/);
+    expect(node).toContain('install -m 644 "$here/lab-call.mjs" "$home/lab-call.mjs"');
     expect(node).toContain('rm -rf "/etc/docker/certs.d/$door"');
     expect(node).toContain("sed -i -E '/^LAB_REGISTRY(_PUSH)?=/d' \"$agent_env\"");
     // The agent without the tunnel's unit in the private network.
@@ -94,7 +115,7 @@ describe("the private network by default, WireGuard only when asked", () => {
     expect(node.indexOf('mv -f "$agent_env" "$agent_env.before-pairing"')).toBeLessThan(node.indexOf('pairing=""'));
     // A repair asks with the node's own token: 401 means it was removed in the console.
     expect(node).toMatch(
-      /-H "authorization: Bearer \$LAB_AGENT_TOKEN"[\s\S]*?= 401 \]; then\n[^\n]*sudo \.\/install\.sh --pair-again/,
+      /LAB_CALL_TOKEN=\$LAB_AGENT_TOKEN api_call [\s\S]*?= 401 \]; then\n[^\n]*sudo \.\/install\.sh --pair-again/,
     );
   });
 });

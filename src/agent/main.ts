@@ -1,5 +1,6 @@
 /** Starts the configured lab agent, sandbox and dispatch service. */
 import { readFileSync } from "node:fs";
+import type { Server as HttpsServer } from "node:https";
 import { networkInterfaces } from "node:os";
 import { ContainerSandbox } from "../sandbox/container-sandbox.js";
 import type { Sandbox } from "../sandbox/sandbox.js";
@@ -8,6 +9,7 @@ import { LabAgent } from "./agent.js";
 import { fetchTransport, NodeClient } from "./client.js";
 import { loadAgentConfig } from "./config.js";
 import { caFetch } from "./api-tls.js";
+import { startRotation } from "./cert-rotation.js";
 import { dispatchServer } from "./dispatch.js";
 import { dockerRunner } from "./docker-run.js";
 import { canBuildImages, ImageBuilder } from "./image-build.js";
@@ -15,6 +17,7 @@ import { ModelBridges } from "./model-bridge.js";
 import { apiModelUpstream } from "./model-upstream.js";
 import { SandboxReport } from "./provision.js";
 import { dockerCli } from "./docker.js";
+import { ownTls } from "./tls-groups.js";
 
 // The lab agent (ADR 0182): runs learners' code on this node for the API, under gVisor.
 const config = loadAgentConfig();
@@ -28,9 +31,11 @@ const write = (level: (typeof levels)[number]) => (obj: unknown, msg?: string) =
 const log = { error: write("error"), warn: write("warn"), info: write("info") };
 
 // In the private network (ADR 0213, private-network addendum): the API only through the door, trusting
-// only the lab CA; the dispatch server only with TLS. Plain HTTP is for the loopback and the tunnel.
-const apiCa = config.apiCaFile ? readFileSync(config.apiCaFile, "utf8") : null;
-const apiFetch = apiCa ? caFetch(apiCa) : fetch;
+// only the lab CA; the dispatch server only with TLS. Plain HTTP is for the loopback and the tunnel. Every https
+// call takes the hybrid key exchange of ADR 0006: only it towards the door, it first towards a public name.
+// The lab CAs rotate (ADR 0007): the rotation below hands in new ones while the agent runs.
+let apiCa = config.apiCaFile ? readFileSync(config.apiCaFile, "utf8") : null;
+const apiFetch = config.apiUrl.startsWith("https:") ? caFetch(() => apiCa) : fetch;
 if (config.apiUrl.startsWith("https:") && !config.apiCaFile && !/^https:\/\/[a-z]/i.test(config.apiUrl)) {
   throw new Error("LAB_AGENT_API_URL is an address through the door: LAB_AGENT_API_CA (the lab CA) is needed");
 }
@@ -77,7 +82,7 @@ const client = new NodeClient(fetchTransport(config.apiUrl, config.token, apiFet
 const bridges = new ModelBridges({
   relay: (id) => sessions.relay(id),
   sessions: () => sessions.list(),
-  upstream: apiModelUpstream(config.apiUrl, config.token, apiCa),
+  upstream: apiModelUpstream(config.apiUrl, config.token, () => apiCa),
   log,
 });
 // The lab images assigned to this node (ADR 0493), built here on a node whose docker has gVisor's runtime,
@@ -123,6 +128,21 @@ server.on("error", (err) => {
 server.listen(config.listen.port, config.listen.host, () =>
   log.info({ listen: config.listen, tls: !!tls, version: config.version, slots: config.slots }, "lab agent listening"),
 );
+// The certificates of the private network rotate (ADR 0007): the lab CAs fetched every hour, the dispatch
+// certificate renewed before it runs out; the server takes a new one without dropping its connections.
+const stopRotation = startRotation({
+  apiUrl: config.apiUrl,
+  token: config.token,
+  apiFetch,
+  caFile: config.apiCaFile,
+  onCa: (pem) => (apiCa = pem),
+  tls: config.tls,
+  address: config.listen.host,
+  keyAlg: config.dispatchKeyAlg,
+  keyAlgSet: config.dispatchKeyAlgSet,
+  onCert: (pem) => (server as unknown as HttpsServer).setSecureContext({ ...pem, ...ownTls() }),
+  log,
+});
 // Runs' containers stay until their state is read: what a stop mid-run left goes now.
 const leftovers = (await sandbox.removeLeftovers?.()) ?? [];
 if (leftovers.length > 0) log.info({ containers: leftovers.length }, "removed the containers of runs left from before");
@@ -136,6 +156,7 @@ async function shutdown(signal: string) {
   if (stopping) return;
   stopping = true;
   log.info({ signal }, "lab agent stopping");
+  stopRotation();
   server.close();
   bridges.closeAll();
   await agent.stop();

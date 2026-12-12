@@ -25,6 +25,7 @@ import {
 import type { Sandbox, TerminalSession } from "../sandbox/sandbox.js";
 import type { SessionHost } from "../sandbox/session-host.js";
 import type { ModelBridges } from "./model-bridge.js";
+import { ownTls } from "./tls-groups.js";
 
 interface Logger {
   error(obj: unknown, msg?: string): void;
@@ -83,7 +84,7 @@ interface DispatchContext {
  * The node's dispatch server (ADR 0182, 0184): the API opens terminals and runs sessions here, with
  * tickets only it can make from the node's token. It listens on the loopback or the tunnel's
  * address, never in public; in the private network (ADR 0213, private-network addendum) on the node's
- * address with TLS 1.3 and the certificate the API pinned when the node joined.
+ * address with TLS 1.3, the hybrid key exchange (ADR 0006) and the certificate the API pinned when the node joined.
  */
 export function dispatchServer(deps: DispatchDeps): Server {
   const key = hashNodeToken(deps.token);
@@ -101,10 +102,7 @@ export function dispatchServer(deps: DispatchDeps): Server {
   };
   // An https server takes requests and upgrades as an http one does.
   const server: Server = deps.tls
-    ? (createHttpsServer(
-        { cert: deps.tls.cert, key: deps.tls.key, minVersion: "TLSv1.3" },
-        handler,
-      ) as unknown as Server)
+    ? (createHttpsServer({ cert: deps.tls.cert, key: deps.tls.key, ...ownTls() }, handler) as unknown as Server)
     : createServer(handler);
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });

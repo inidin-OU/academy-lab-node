@@ -21,8 +21,8 @@
 # Run again (./install.sh after git pull), it updates and repairs the node: the new agent's release, gVisor,
 # the agent's service, and what the image registry of before left; the node keeps its token and its
 # certificates. A failed start of the new agent switches back to the release before. The node builds the
-# lab images the console chooses for it (ADR 0493). A new certificate for its dispatch server: remove the
-# node, pair or join again.
+# lab images the console chooses for it (ADR 0493). Its dispatch certificate lives 90 days; the agent renews it
+# before it runs out and fetches the lab CAs every hour (ADR 0007), so neither needs a new pairing.
 set -euo pipefail
 
 # A tunnel's portal API (https://api.<host>; ./install.sh asks for it). The private network needs none: the
@@ -115,6 +115,8 @@ if [ "$here" != "$home" ]; then
   install -m 700 "$here/node.sh" "$home/node.sh"
   install -m 700 "$here/install-gvisor.sh" "$home/install-gvisor.sh"
   install -m 644 "$here/lab-pair.mjs" "$home/lab-pair.mjs"
+  install -m 644 "$here/lab-call.mjs" "$home/lab-call.mjs"
+  install -m 644 "$here/lab-cert.mjs" "$home/lab-cert.mjs"
 fi
 
 # gVisor and docker's runsc runtime; the images come from the console's choice for this node.
@@ -122,13 +124,13 @@ say "== gVisor"
 bash "$home/install-gvisor.sh" || warn "gVisor isn't ready yet; the node runs nothing until it is (run sudo ./install.sh again)" 2>&1
 
 # The dispatch server's own key and certificate for this server's private address (<file>.new); the key
-# stays here. It serves the dispatch server (and the pairing before it).
+# stays here. It serves the dispatch server (and the pairing before it). 90 days (ADR 0007): the agent renews it
+# before it runs out and hands the new one to the portal with its token. ML-DSA-65 (ADR 0008), made by the agent's
+# Node (deploy/lab-cert.mjs): the openssl of Debian 12 or Ubuntu 24 (3.0) can't make that key.
+lab_cert() { "$node" "$here/lab-cert.mjs" "$@"; }
 dispatch_cert() {
-  (umask 077 && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 -subj "/CN=$LAB_NODE_ADDR" \
-    -addext "subjectAltName=IP:$LAB_NODE_ADDR" -addext "basicConstraints=critical,CA:FALSE" \
-    -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=serverAuth,clientAuth" \
-    -keyout "$tls_key.new" -out "$tls_cert.new" 2>/dev/null) || die "the dispatch server's certificate could not be made (openssl)"
-  chmod 600 "$tls_key.new" && chmod 644 "$tls_cert.new"
+  lab_cert make "${LAB_DISPATCH_KEY_ALG:-ml-dsa-65}" "$LAB_NODE_ADDR" 90 "$tls_key.new" "$tls_cert.new" ||
+    die "the dispatch server's certificate could not be made (deploy/lab-cert.mjs)"
 }
 
 # Pairing (ADR 0492): the certificate now, a one-time secret, and the service that waits for the console
@@ -142,8 +144,8 @@ if [ -n "$pairing" ]; then
   pair_port=7071
   secret=$(openssl rand -hex 16)
   expires=$(( $(date +%s) + 3600 ))
-  fingerprint=$(openssl x509 -noout -fingerprint -sha256 -in "$tls_cert.new" | sed 's/^.*=//; s/://g' | tr 'A-F' 'a-f')
-  [[ $fingerprint =~ ^[0-9a-f]{64}$ ]] || die "the certificate's SHA-256 could not be read (openssl)"
+  fingerprint=$(lab_cert fingerprint "$tls_cert.new")
+  [[ $fingerprint =~ ^[0-9a-f]{64}$ ]] || die "the certificate's SHA-256 could not be read (deploy/lab-cert.mjs)"
   (umask 077 && cat > "$etc/lab-pair.env" <<EOF
 LAB_NODE_ADDR=$LAB_NODE_ADDR
 LAB_PAIR_PORT=$pair_port
@@ -179,16 +181,19 @@ EOF
   exit 0
 fi
 
-# curl's way to the API: through the door only with the lab CA (not the system's), else as it is.
-curl_ca=()
+# The way to the API (deploy/lab-call.mjs, ADR 0006: TLS 1.3 and the hybrid key exchange only): through the door
+# only with the lab CA (not the system's), else as it is.
+call_ca=()
+api_call() { "$node" "$here/lab-call.mjs" "$@" "${call_ca[@]}"; }
 if [ "$mode" = internal ]; then
   if [ -n "$token" ]; then
-    printf '%s' "$LAB_CA_B64" | base64 -d > "$ca_file.new" 2>/dev/null && openssl x509 -noout -in "$ca_file.new" 2>/dev/null ||
-      { rm -f "$ca_file.new"; die "LAB_CA_B64 isn't a certificate"; }
+    # The lab CAs (ML-DSA-65 since ADR 0008) are read by Node, not by the system's openssl (3.0 can't).
+    printf '%s' "$LAB_CA_B64" | base64 -d > "$ca_file.new" 2>/dev/null && lab_cert check-ca "$ca_file.new" 2>/dev/null ||
+      { rm -f "$ca_file.new"; die "LAB_CA_B64 isn't the lab CA's certificate"; }
     chmod 644 "$ca_file.new" && mv -f "$ca_file.new" "$ca_file"
   fi
   [ -s "$ca_file" ] || die "no lab CA in $ca_file: remove the node in the console and pair it again"
-  curl_ca=(--cacert "$ca_file")
+  call_ca=(--ca "$ca_file")
 fi
 
 if [ -n "$token" ] && [ "$mode" = internal ]; then
@@ -196,8 +201,7 @@ if [ -n "$token" ] && [ "$mode" = internal ]; then
   # After the pairing the certificate the console checked; else a new one.
   if [ -z "${LAB_PAIRED:-}" ] || [ ! -s "$tls_cert.new" ] || [ ! -s "$tls_key.new" ]; then dispatch_cert; fi
   body=$(LAB_NODE_ADDR=$LAB_NODE_ADDR "$node" -e 'const c=require("fs").readFileSync(process.argv[1],"utf8");process.stdout.write(JSON.stringify({address:process.env.LAB_NODE_ADDR,dispatchCert:c}))' "$tls_cert.new")
-  answer=$(curl -sS "${curl_ca[@]}" -X POST -H "authorization: Bearer $token" -H "content-type: application/json" \
-    -d "$body" -w '\n%{http_code}' "$LAB_DOOR_URL/v1/lab-nodes/join") || die "the portal's door at $LAB_DOOR_URL can't be reached (or its certificate isn't the lab CA's for that address)"
+  answer=$(LAB_CALL_TOKEN=$token api_call "$LAB_DOOR_URL/v1/lab-nodes/join" --data "$body") || die "the portal's door at $LAB_DOOR_URL can't be reached (or its certificate isn't the lab CA's for that address)"
   code=${answer##*$'\n'}
   answer=${answer%$'\n'*}
   [ "$code" = 200 ] || { rm -f "$tls_key.new" "$tls_cert.new"; die "joining was refused ($code): $(printf '%s' "$answer" | json message 2>/dev/null || printf '%s' "$answer" | head -c 300)"; }
@@ -227,13 +231,19 @@ elif [ -n "$token" ]; then
   install -d -m 700 /etc/wireguard
   [ -s "/etc/wireguard/$wg_name.key" ] || (umask 077 && wg genkey > "/etc/wireguard/$wg_name.key")
   public=$(wg pubkey < "/etc/wireguard/$wg_name.key")
-  answer=$(curl -sS -X POST -H "authorization: Bearer $token" -H "content-type: application/json" \
-    -d "{\"wgPublicKey\":\"$public\"}" -w '\n%{http_code}' "$api/v1/lab-nodes/join") || die "the academy at $api can't be reached"
+  answer=$(LAB_CALL_TOKEN=$token api_call "$api/v1/lab-nodes/join" --data "{\"wgPublicKey\":\"$public\"}") ||
+    die "the academy at $api can't be reached (or doesn't offer TLS 1.3 with X25519MLKEM768 or X25519)"
   code=${answer##*$'\n'}
   answer=${answer%$'\n'*}
   [ "$code" = 200 ] || die "joining was refused ($code): $(printf '%s' "$answer" | json message 2>/dev/null || printf '%s' "$answer")"
   name=$(printf '%s' "$answer" | json node)
   get() { printf '%s' "$answer" | json "tunnel.$1"; }
+  # The tunnel's preshared key (ADR 0006): a random 256-bit key the portal hands over only in this answer over
+  # TLS, never through the tunnel. It goes into the root-only configuration (umask 077), nowhere else. A must since
+  # ADR 0007 (the portal's ADR 0617): the portal takes no tunnel peer without one, so no answer without it is taken.
+  psk=$(get presharedKey 2>/dev/null || true)
+  [[ $psk =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "the portal's answer has no valid preshared key for the tunnel: update the portal first (its ADR 0609), then join again"
+  psk_line="PresharedKey = $psk"
   (umask 077 && cat > "/etc/wireguard/$wg_name.conf" <<EOF
 # The tunnel to the academy's main server (ADR 0213), written by deploy/node.sh.
 [Interface]
@@ -242,6 +252,7 @@ PrivateKey = $(cat "/etc/wireguard/$wg_name.key")
 
 [Peer]
 PublicKey = $(get hubKey)
+$psk_line
 Endpoint = $(get endpoint)
 AllowedIPs = $(get hubAddress)/32
 PersistentKeepalive = 25
@@ -255,7 +266,7 @@ LAB_AGENT_SESSIONS_DIR=/var/lib/academy-lab/sessions
 EOF
   )
   say "joined as lab node $name at $(get address)"
-  answer=""
+  answer="" psk="" psk_line=""
 fi
 # Agents of before replaced their own file with the portal's (LAB_AGENT_SELF_UPDATE): their releases come
 # from the checkout now.
@@ -271,7 +282,7 @@ if [ "$mode" = wireguard ]; then
 fi
 for i in $(seq 1 30); do
   # The API answers the node's paths; 401 without a token is the answer we want.
-  [ "$(curl -s "${curl_ca[@]}" -o /dev/null -w '%{http_code}' --max-time 5 -X POST "$LAB_AGENT_API_URL/v1/lab-nodes/heartbeat")" = 401 ] && break
+  [ "$(api_call "$LAB_AGENT_API_URL/v1/lab-nodes/heartbeat" --max-time 5 2>/dev/null | tail -n 1)" = 401 ] && break
   if [ "$i" -ge 30 ]; then
     if [ "$mode" = wireguard ]; then die "the API doesn't answer through the tunnel ($LAB_AGENT_API_URL): is UDP open to $(wg show "$wg_name" endpoints | awk '{print $2}')?"; fi
     die "the API doesn't answer at the door ($LAB_AGENT_API_URL): is its port open to this server, and is its certificate the lab CA's?"
@@ -280,8 +291,7 @@ for i in $(seq 1 30); do
 done
 say "API reached: $LAB_AGENT_API_URL"
 # The node's own token: refused once the node was removed in the console. Then nothing it does can work.
-if [ "$(curl -s "${curl_ca[@]}" -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H "authorization: Bearer $LAB_AGENT_TOKEN" \
-  -H "content-type: application/json" -d '{}' "$LAB_AGENT_API_URL/v1/lab-nodes/heartbeat")" = 401 ]; then
+if [ "$(LAB_CALL_TOKEN=$LAB_AGENT_TOKEN api_call "$LAB_AGENT_API_URL/v1/lab-nodes/heartbeat" --data '{}' --max-time 10 2>/dev/null | tail -n 1)" = 401 ]; then
   if [ "$mode" = internal ]; then die "the portal refuses this node's token: it was removed in the console. Pair it again: sudo ./install.sh --pair-again"; fi
   die "the portal refuses this node's token: it was removed in the console. Join it again with a new token (Admin console → Lab nodes → Add a node)"
 fi
