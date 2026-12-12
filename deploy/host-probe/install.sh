@@ -28,9 +28,9 @@ SYSTEMD_DIR=${SYSTEMD_DIR:-/etc/systemd/system}
 LIB=${HOST_PROBE_LIB:-/usr/local/lib/academy-host-probe}
 ROLES_FILE=${ACADEMY_ROLES_FILE:-/etc/academy/roles.env}
 
-say() { printf '%s\n' "$*"; }
-log() { printf '\n== %s\n' "$*"; }
-die() { printf '\n!! %s\n' "$*" >&2; exit 1; }
+# Status lines and the run's verdict (log, say, ok, warn, err, fail): deploy/ui.sh, ADR 0626.
+# shellcheck source=deploy/ui.sh
+declare -F ui_end >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../ui.sh"
 
 # The units whose state the probe shows (anchored by node_exporter): ours, the database, Redis, the
 # web server, LiveKit, coturn (the installation's own TURN server), Docker, ClamAV, SSH and the probe itself.
@@ -150,7 +150,7 @@ main() {
 
   local client
   client=$(mktemp)
-  trap 'rm -f "${client:-}"' EXIT
+  ui_on_exit 'rm -f "${client:-}"'
   if [ -n "$cert_file" ]; then cp "$cert_file" "$client"
   elif [ -n "$CLIENT_CERT_B64" ]; then printf '%s' "$CLIENT_CERT_B64" | base64 -d > "$client"
   elif [ -f "$CONF/client-ca.crt" ]; then cp "$CONF/client-ca.crt" "$client"
@@ -198,7 +198,7 @@ main() {
   facts_units
   systemctl daemon-reload
   systemctl enable --now academy-host-probe-facts.timer >/dev/null
-  systemctl start academy-host-probe-facts.service || say "!! the facts didn't run: journalctl -u academy-host-probe-facts"
+  systemctl start academy-host-probe-facts.service || warn "the facts didn't run: journalctl -u academy-host-probe-facts" 2>&1
   systemctl enable prometheus-node-exporter >/dev/null 2>&1 || true
   systemctl restart prometheus-node-exporter
   sleep 2
