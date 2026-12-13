@@ -130,6 +130,8 @@ export class ImageBuilder {
         [
           "build",
           "--pull",
+          // A security build (the portal's ADR 0602): no cached step, so apt-get and pip fetch today's packages.
+          ...(job.noCache ? ["--no-cache"] : []),
           ...proxy,
           "--label",
           `${IMAGE_LABEL}=${job.imageId}`,

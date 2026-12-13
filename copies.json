@@ -39,7 +39,7 @@
     {
       "file": "src/protocol/node-protocol.ts",
       "from": "apps/api/src/labs/node-protocol.ts",
-      "sha256": "20a3d275b9d6e9e954b0b7d0012c4a5c83808e5e2b8fbe2db2bd533871b01d22"
+      "sha256": "5c0908993873256b0256c93d5a803e2e2c19a99b30060b50a2641be46fd2af95"
     },
     {
       "file": "test/copy-check.test.ts",
