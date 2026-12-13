@@ -38,7 +38,9 @@ export function call({ url, ca, data, maxTime }, token = "") {
   const target = new URL(url);
   const https = target.protocol === "https:";
   const body = data ?? "";
-  const headers = { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) };
+  const headers = { "content-length": String(Buffer.byteLength(body)) };
+  // As curl without --data: the API answers 400 to JSON that is empty, before it looks at the token (401).
+  if (data !== null) headers["content-type"] = "application/json";
   if (token) headers.authorization = `Bearer ${token}`;
   return new Promise((done, fail) => {
     const req = (https ? httpsRequest : httpRequest)(

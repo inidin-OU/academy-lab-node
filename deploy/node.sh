@@ -114,6 +114,8 @@ switch_release() {
 if [ "$here" != "$home" ]; then
   install -m 700 "$here/node.sh" "$home/node.sh"
   install -m 700 "$here/install-gvisor.sh" "$home/install-gvisor.sh"
+  # Both read their status lines from it.
+  install -m 644 "$here/ui.sh" "$home/ui.sh"
   install -m 644 "$here/lab-pair.mjs" "$home/lab-pair.mjs"
   install -m 644 "$here/lab-call.mjs" "$home/lab-call.mjs"
   install -m 644 "$here/lab-cert.mjs" "$home/lab-cert.mjs"

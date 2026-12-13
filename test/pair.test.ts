@@ -148,4 +148,20 @@ describe.skipIf(!haveTools)("deploy/lab-pair.mjs: the node waits for the console
     expect(await old.exited).toBe(1);
     expect(existsSync(old.got)).toBe(false);
   }, 30_000);
+
+  // The join runs node.sh from /opt/academy-lab, without the checkout: what it and its scripts read there must be there.
+  it("finds every file it needs beside the installer's copy", () => {
+    const read = (name: string) => readFileSync(join(root, "deploy", name), "utf8");
+    const copied = [...read("node.sh").matchAll(/^ +install -m \d+ "\$here\/([\w.-]+)" "\$home\/\1"/gm)].map(
+      (m) => m[1]!,
+    );
+    expect(copied).toContain("node.sh");
+    const needed = copied
+      .filter((name) => name.endsWith(".sh"))
+      .flatMap((name) =>
+        [...read(name).matchAll(/(?:"\$here|BASH_SOURCE\[0\]\}"\)"\))\/([\w.-]+)"/g)].map((m) => m[1]!),
+      );
+    expect(needed).toContain("ui.sh");
+    expect(needed.filter((name) => !copied.includes(name))).toEqual([]);
+  });
 });

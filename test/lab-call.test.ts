@@ -107,14 +107,40 @@ describe("deploy/lab-call.mjs", () => {
     }
   });
 
-  it.skipIf(!haveOpenssl)("refuses a server that offers only X25519 (no post-quantum key exchange)", async () => {
+  it.skipIf(!haveOpenssl)("reaches a portal that has only X25519 (OpenSSL older than 3.5), and says so", async () => {
     const { url, server } = await door("X25519");
     try {
-      await expect(call({ url, ca: null, data: "{}", maxTime: 5 })).rejects.toThrow();
+      const caFile = join(dir, "ca-x25519.pem");
+      writeFileSync(caFile, cert);
+      const r = await run([join(root, "deploy/lab-call.mjs"), url, "--data", "{}", "--ca", caFile], process.env);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.split("\n").at(-1)).toBe("200");
+      expect(r.stderr).toContain("no post-quantum key exchange");
     } finally {
       server.close();
     }
   });
+
+  it.skipIf(!haveOpenssl)(
+    "names JSON only with a body: the API refuses empty JSON before it reads the token",
+    async () => {
+      const server = createServer({ cert, key, minVersion: "TLSv1.3", ecdhCurve: "X25519MLKEM768" }, (req, res) => {
+        // As the API does (Fastify).
+        res.writeHead(req.headers["content-type"] && req.headers["content-length"] === "0" ? 400 : 401).end("{}");
+      });
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      try {
+        const url = `https://127.0.0.1:${(server.address() as { port: number }).port}/v1/lab-nodes/heartbeat`;
+        const caFile = join(dir, "ca-401.pem");
+        writeFileSync(caFile, cert);
+        // node.sh waits for this 401 to know that the portal answers.
+        expect((await call({ url, ca: caFile, data: null, maxTime: 5 })).status).toBe(401);
+        expect((await call({ url, ca: caFile, data: "{}", maxTime: 5 })).status).toBe(401);
+      } finally {
+        server.close();
+      }
+    },
+  );
 
   it.skipIf(!haveOpenssl)(
     "reaches an ML-DSA-65 door through the agent's Node while the node trusts the old and the new CA (ADR 0008)",
