@@ -136,6 +136,28 @@ describe("the node's builder", () => {
     ]);
   });
 
+  it("leaves environment images alone: they inherit a lab image's label but are not its versions", async () => {
+    const kept = randomUUID();
+    const { b, calls } = builder((args) => {
+      if (args[0] === "image" && args[1] === "ls")
+        return {
+          code: 0,
+          output: [
+            "academy-img/platform/workplace:v1-dddddddddddddddd k1",
+            "academy-lab/workplace:latest k1",
+            // Built FROM the workplace image: docker hands its academy.image label on.
+            "academy-env/a290e37544a177c7:latest e1",
+          ].join("\n"),
+        };
+      if (args[0] === "image" && args[1] === "inspect") return { code: 0, output: kept };
+      return { code: 0, output: "" };
+    });
+    await b.prune([{ id: kept, tags: ["academy-img/platform/workplace:v1-dddddddddddddddd"] }]);
+    expect(calls.filter((c) => c[1] === "rm")).toEqual([]);
+    // Not even looked at: the sandbox's pruneEnvironments keeps or drops it by the portal's list.
+    expect(calls.some((c) => c[1] === "inspect" && c.at(-1) === "e1")).toBe(false);
+  });
+
   it("keeps an older version that running courses hold (the portal's ADR 0517)", async () => {
     const kept = randomUUID();
     const { b, calls } = builder((args) => {

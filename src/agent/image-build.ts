@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { z } from "zod";
 import type { ImageBuildJob, ImageBuildOutcome, KeepImages } from "../protocol/node-protocol.js";
+import { ENV_IMAGE_NAME } from "../sandbox/sandbox.js";
 import type { RunDocker } from "./docker-run.js";
 
 interface Logger {
@@ -180,7 +181,9 @@ export class ImageBuilder {
   /**
    * Drops what the node isn't to keep: images of lab images no longer assigned (with their short
    * name), and older versions of those it keeps unless held for running courses (the portal's ADR 0517).
-   * docker refuses an image a container still uses; that one goes at a later beat.
+   * docker refuses an image a container still uses; that one goes at a later beat. Environment images
+   * (academy-env/…) are not its own: built FROM a lab image they inherit its label, and only the sandbox's
+   * pruneEnvironments drops them, by the portal's list of those in use.
    */
   async prune(keep: Keep): Promise<void> {
     const { run } = this.deps;
@@ -193,7 +196,7 @@ export class ImageBuilder {
     const drop: string[] = [];
     for (const line of listed.output.split("\n")) {
       const [ref, id] = line.trim().split(" ");
-      if (!ref || !id || ref.endsWith(":<none>")) continue;
+      if (!ref || !id || ref.endsWith(":<none>") || ENV_IMAGE_NAME.test(ref)) continue;
       const label = (
         await run(["image", "inspect", "--format", `{{index .Config.Labels "${IMAGE_LABEL}"}}`, id], 30_000)
       ).output.trim();
