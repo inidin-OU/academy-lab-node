@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # The update helper beside the host probe (the console's ADR 0029, plan "Server-Updates aus der Konsole" U2 and U3):
 # the admin console may ask a server to show or install exactly chosen Debian updates, to restart chosen services or
-# to restart the server. Nothing happens unless a person sends that order in the console; nothing here acts by itself.
+# to restart the server, or (the portal's ADR 0670) to show its log lines of a time window, redacted by the log
+# shipper beside it (log-ship.sh). Nothing happens unless a person sends that order in the console; nothing here
+# acts by itself.
 #
 #   host-update.sh --install [--console <address>] [--port 9101]   (root, after the host probe's install.sh)
 #   host-update.sh --remove
@@ -13,7 +15,7 @@
 #   console's private address with the probe's own key and certificate (the console pinned them at first contact,
 #   its ADR 0001) and trusts only the console's key (the client certificate the probe already accepts). It drops
 #   the order into a spool folder and sends back the results the helper left there.
-# - run, as root, never trusts what it reads: fixed actions only (simulate, upgrade, restart, reboot), every
+# - run, as root, never trusts what it reads: fixed actions only (simulate, upgrade, restart, reboot, logs), every
 #   package with its exact version, already installed, never downgraded, nothing removed, an upgrade only when
 #   apt's plan is exactly the one the console's preview showed; services only from the probe's own list; each
 #   order once, and not after it expired. It writes every order to /var/log/academy-host-update.log.
@@ -37,6 +39,7 @@ MAX_ORDER=65536
 UNIT_RE='^(academy-[a-z0-9.@_-]+|Academy[a-z0-9.@_-]*|postgresql@[0-9a-z_-]+|redis-server|nginx|livekit|coturn|docker|containerd|clamav-daemon|prometheus-node-exporter|ssh)[.]service$'
 ID_RE='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 PKG_RE='^[a-z0-9][a-z0-9+.-]{0,99}(:[a-z0-9]{1,16})?=[A-Za-z0-9.+~:-]{1,120}$'
+REQUEST_RE='^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$'
 ADDR_RE='^(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|127\.0\.0\.1)$'
 
 # Status lines and the run's verdict: deploy/ui.sh (ADR 0626). Installed elsewhere without it, the plain lines.
@@ -86,31 +89,42 @@ pull() {
 
 # --- run: root, no trust in what it reads -------------------------------------------------------------------
 
-# Reads one order into ID, ACTION, EXPIRES, PKGS, EXPECT and UNITS; 1 when any line is not as it must be.
+# Reads one order into ID, ACTION, EXPIRES, PKGS, EXPECT, UNITS and (logs) FROM, TO and REQUEST; 1 when any line
+# is not as it must be.
 parse() {
   local line val header=""
-  ID="" ACTION="" EXPIRES="" PKGS=() EXPECT=() UNITS=()
+  ID="" ACTION="" EXPIRES="" PKGS=() EXPECT=() UNITS=() FROM="" TO="" REQUEST=""
   while IFS= read -r line || [ -n "$line" ]; do
     val=${line#* }
     case $line in
       "academy-host-update 1") header=1 ;;
       "id "*) [[ $val =~ $ID_RE ]] && [ -z "$ID" ] || return 1; ID=$val ;;
-      "action "*) [ -z "$ACTION" ] || return 1; case $val in simulate | upgrade | restart | reboot) ACTION=$val ;; *) return 1 ;; esac ;;
+      "action "*) [ -z "$ACTION" ] || return 1; case $val in simulate | upgrade | restart | reboot | logs) ACTION=$val ;; *) return 1 ;; esac ;;
       "expires "*) [[ $val =~ ^[0-9]{10}$ ]] && [ -z "$EXPIRES" ] || return 1; EXPIRES=$val ;;
       "pkg "*) [[ $val =~ $PKG_RE ]] || return 1; PKGS+=("$val") ;;
       "expect "*) [[ $val =~ $PKG_RE ]] || return 1; EXPECT+=("$val") ;;
       "unit "*) [[ $val =~ $UNIT_RE ]] || return 1; UNITS+=("$val") ;;
+      "from "*) [[ $val =~ ^[0-9]{10}$ ]] && [ -z "$FROM" ] || return 1; FROM=$val ;;
+      "to "*) [[ $val =~ ^[0-9]{10}$ ]] && [ -z "$TO" ] || return 1; TO=$val ;;
+      "request "*) [[ $val =~ $REQUEST_RE ]] && [ -z "$REQUEST" ] || return 1; REQUEST=$val ;;
       "") ;;
       *) return 1 ;;
     esac
   done < "$1"
   [ -n "$header" ] && [ -n "$ID" ] && [ -n "$ACTION" ] && [ -n "$EXPIRES" ] || return 1
   [ "${#PKGS[@]}" -le 200 ] && [ "${#EXPECT[@]}" -le 400 ] && [ "${#UNITS[@]}" -le 20 ] || return 1
+  # A time window only for logs, at most 31 days long; a request only there too.
+  if [ "$ACTION" = logs ]; then
+    [ -n "$FROM" ] && [ -n "$TO" ] && [ "$FROM" -le "$TO" ] && [ "$((TO - FROM))" -le 2678400 ] || return 1
+  else
+    [ -z "$FROM$TO$REQUEST" ] || return 1
+  fi
   case $ACTION in
     simulate) [ "${#PKGS[@]}" -gt 0 ] && [ "${#EXPECT[@]}" -eq 0 ] && [ "${#UNITS[@]}" -eq 0 ] ;;
     upgrade) [ "${#PKGS[@]}" -gt 0 ] && [ "${#EXPECT[@]}" -gt 0 ] && [ "${#UNITS[@]}" -eq 0 ] ;;
     restart) [ "${#UNITS[@]}" -gt 0 ] && [ "${#PKGS[@]}" -eq 0 ] && [ "${#EXPECT[@]}" -eq 0 ] ;;
     reboot) [ "${#PKGS[@]}" -eq 0 ] && [ "${#EXPECT[@]}" -eq 0 ] && [ "${#UNITS[@]}" -eq 0 ] ;;
+    logs) [ "${#PKGS[@]}" -eq 0 ] && [ "${#EXPECT[@]}" -eq 0 ] ;;
   esac
 }
 
@@ -165,6 +179,17 @@ restart() {
   [ "$STATUS" != failed ]
 }
 
+# This server's log lines of the order's window, of its services (all of ours without) or naming its request: read
+# and redacted by the log shipper beside this helper (log-ship.sh lines), at most 45 KB, the newest.
+logs() {
+  local args=(lines --from "$FROM" --to "$TO") u
+  [ -x "$LIB/log-ship" ] || { REASON="no log shipper here: the host probe's install.sh with log-ship.sh beside it"; return 1; }
+  for u in ${UNITS[@]+"${UNITS[@]}"}; do args+=(--unit "$u"); done
+  [ -z "$REQUEST" ] || args+=(--request "$REQUEST")
+  OUTPUT=$("$LIB/log-ship" "${args[@]}" 2>&1) || { REASON="the journal could not be read"; STATUS=failed; return 1; }
+  REASON=$(head -1 <<<"$OUTPUT" | sed -n 's/^# //p' || true)
+}
+
 # The result for the console, made in the root-only work folder and moved into out/ (a rename replaces whatever
 # the probe's user put there, and follows no link).
 result() {
@@ -174,7 +199,7 @@ result() {
     [ -z "$PLAN" ] || while IFS= read -r line; do printf 'change %s\n' "$line"; done <<<"$PLAN"
     for line in "${STATES[@]}"; do printf 'unit %s\n' "$line"; done
     printf -- '--- output\n'
-    tail -n 300 <<<"$OUTPUT" | head -c 49152 || true
+    tail -n "$([ "$ACTION" = logs ] && echo 2000 || echo 300)" <<<"$OUTPUT" | head -c 49152 || true
   } > "$file"
   chown "$PROBE_USER:$PROBE_USER" "$file"
   chmod 0600 "$file"
@@ -210,6 +235,7 @@ handle() {
       upgrade) upgrade || { [ "$STATUS" = failed ] || STATUS=refused; } ;;
       restart) restart || { [ "$STATUS" = failed ] || STATUS=refused; } ;;
       reboot) REASON="restarting in a minute" ;;
+      logs) logs || { [ "$STATUS" = failed ] || STATUS=refused; } ;;
     esac
   fi
   rm -f -- "$work"
@@ -219,12 +245,15 @@ handle() {
 
 run() {
   [ "$(id -u)" -eq 0 ] || die "run as root"
-  local f
+  local f answered=""
   install -d -m 0700 -o root -g root "$SPOOL/work" "$SPOOL/done"
   for f in "$SPOOL"/in/*.order; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     handle "$f"
+    answered=1
   done
+  # The answers go back now, not at the next minute's pull (the portal's ADR 0670: a log fetch waits on them).
+  [ -z "$answered" ] || systemctl start --no-block academy-host-update-pull.service >/dev/null 2>&1 || true
   # An order is kept as done for 40 days: far longer than any order lives (30 minutes).
   find "$SPOOL/done" -mindepth 1 -maxdepth 1 -type d -mtime +40 -exec rmdir -- {} + 2>/dev/null || true
 }

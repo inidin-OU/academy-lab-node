@@ -64,7 +64,7 @@
     {
       "file": "deploy/host-probe/install.sh",
       "from": "deploy/host-probe/install.sh",
-      "sha256": "a2fe2cd79a335c50ed626907b02131f62a8fab4ada7ef1bf4abbf1bd362f7c7c"
+      "sha256": "35f00d37990e0e80a6d6f96ca094fc8d98baa62bc7a955a8763a0c9b75aa266d"
     },
     {
       "file": "deploy/ui.sh",
@@ -169,12 +169,22 @@
     {
       "file": "deploy/host-probe/host-update.sh",
       "from": "deploy/host-probe/host-update.sh",
-      "sha256": "a1af21815d08992b206f762bc76557b882e19ae19d478c0683200e1bc7aa741a"
+      "sha256": "36532645c3822473bb92c1e3bd32b69d2c5907d6ab0aa7668dd3d2ee0f2e18ef"
     },
     {
       "file": "deploy/host-probe/probe-cert.sh",
       "from": "deploy/host-probe/probe-cert.sh",
       "sha256": "8797dad249a49ac0411dc0b57234d54a0839556cd01b1b0c172f0355d580a7ec"
+    },
+    {
+      "file": "deploy/host-probe/log-retention.sh",
+      "from": "deploy/host-probe/log-retention.sh",
+      "sha256": "4b3bb91447f3475438732c0e60e722ba8e1505d7a155b3679e6d47817c44adc3"
+    },
+    {
+      "file": "deploy/host-probe/log-ship.sh",
+      "from": "deploy/host-probe/log-ship.sh",
+      "sha256": "4ccc2bd76c5919f02b5dbd04f28813a885b8a8a78f228d3ffe42db85ccb227fe"
     }
   ]
 }

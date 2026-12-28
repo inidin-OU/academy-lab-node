@@ -111,7 +111,10 @@ At the end it shows a **pairing code** (`lp1_…`). The code works once, for one
 2. The console checks the node's certificate against the code. Then it hands the node its join token,
    the portal's door and the lab CA.
 3. The node joins by itself and shows under Lab nodes within a few minutes
-   (`journalctl -u academy-lab-pair -u academy-lab-agent`).
+   (`journalctl -u academy-lab-pair -u academy-lab-agent`). With a host probe, its log shipper
+   (`deploy/host-probe/log-ship.sh`, the portal's ADR 0670, renewed by every run of the installer) sends the agent's
+   and the system's warnings and errors to the console's Logs → Errors and events; the info lines stay here 30 days
+   and the console fetches them on demand.
 4. Assign images to the node under **Lab → Images**. The node builds and tests them.
 
 The firewall: `sudo academy-network check`, then `apply`, then `confirm` from a new SSH session. It is the machine's only firewall: `confirm` takes over an `/etc/nftables.conf` that drops traffic (kept as `/etc/academy/network/nftables.conf.before`; `off` puts it back), and it lets containers out, which the node's image builds need. `sudo academy-network status` says whether it is the only firewall and what to do if not; the installer shows it on every run, and a build that fails because containers get no name looked up says so in its log.

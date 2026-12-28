@@ -31,6 +31,9 @@ here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # Status lines and the run's verdict (log, say, ok, warn, err, fail): deploy/ui.sh, ADR 0626.
 # shellcheck source=deploy/ui.sh
 declare -F ui_end >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/deploy/ui.sh"
+# The logs' retention, the same file on every server of the installation (the portal's ADR 0666; ADR 0009 here).
+# shellcheck source=deploy/host-probe/log-retention.sh
+. "$here/deploy/host-probe/log-retention.sh"
 
 ROLES=lab
 home=/opt/academy-lab
@@ -69,6 +72,10 @@ main() {
   [ -z "$check" ] || { log "The checks passed: the machine is ready for the lab node"; exit 0; }
   data_folders
   auto_updates
+  # The journal 30 days on every run, the first and each update (ADR 0009); ACADEMY_LOG_RETENTION=no leaves it.
+  log_retention || warn "the logs' retention could not be set (above): sudo bash deploy/host-probe/log-retention.sh"
+  # The log shipper beside the host probe (the portal's ADR 0670): renewed on each run where the probe is.
+  bash "$here/deploy/host-probe/log-ship.sh" --install || warn "the log shipper could not be renewed (above)"
   packages
   node_runtime
   build_agent

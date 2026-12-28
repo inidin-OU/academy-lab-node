@@ -7,7 +7,9 @@
 # /opt/academy, the other (the console's ADR 0027) the installed Debian packages, the updates waiting and whether
 # a restart is due, so the console's security watch covers every server. Neither changes anything on the server.
 # Beside it, host-update.sh (the console's ADR 0029) lets the console send exactly chosen updates; this script
-# installs it when it lies in the same folder (HOST_UPDATE_CONSOLE: the console's address, else roles.env's).
+# installs it when it lies in the same folder (HOST_UPDATE_CONSOLE: the console's address, else roles.env's), and
+# runs log-retention.sh from there too (the portal's ADR 0666: the server's logs 30 days, also on the database server)
+# and installs log-ship.sh (the portal's ADR 0670: the server's warnings and errors to the console).
 #
 #   install.sh [--listen <private address>] [--client-cert <file>] [--port 9100]
 #   install.sh --remove
@@ -334,6 +336,7 @@ remove() {
     "$SYSTEMD_DIR/academy-host-probe-packages.service" "$SYSTEMD_DIR/academy-host-probe-packages.timer" \
     "$SYSTEMD_DIR/academy-host-probe-packages.path" "$TEXTFILE/academy-packages.prom"
   [ ! -x "$LIB/host-update" ] || "$LIB/host-update" --remove || true
+  [ ! -x "$LIB/log-ship" ] || "$LIB/log-ship" --remove || true
   systemctl disable --now prometheus-node-exporter >/dev/null 2>&1 || true
   rm -f "$SYSTEMD_DIR/prometheus-node-exporter.service"
   rm -rf "$LIB" "$CONF"
@@ -439,6 +442,18 @@ main() {
       warn "the update helper isn't installed (above): the console can't send this server updates" 2>&1
   else
     say "update helper: copy host-update.sh beside this script and run it again, so the console can send updates"
+  fi
+  # The log shipper (the portal's ADR 0670): with the update helper's identity and settings, so after it.
+  if [ -f "$here/log-ship.sh" ]; then
+    bash "$here/log-ship.sh" --install || warn "the log shipper isn't installed (above): this server's errors stay here" 2>&1
+  else
+    say "log shipper: copy log-ship.sh beside this script and run it again, so this server's errors reach the console"
+  fi
+  # The logs' retention (the portal's ADR 0666): 30 days for the journal, nginx's logs and the helper's log above.
+  if [ -f "$here/log-retention.sh" ]; then
+    bash "$here/log-retention.sh" || warn "the logs' retention could not be set (above)" 2>&1
+  else
+    say "log retention: copy log-retention.sh beside this script and run it again, so this server keeps its logs 30 days"
   fi
   say "probe: https://$listen:$port/metrics, only with the console's client certificate"
   say "its certificate: $(openssl x509 -in "$CONF/server.crt" -noout -fingerprint -sha256 | sed 's/^.*=//')"

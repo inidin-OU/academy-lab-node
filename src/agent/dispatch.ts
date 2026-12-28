@@ -2,6 +2,7 @@
  * The lab node's dispatch server: session requests over HTTP(S), and terminals, shells and preview tunnels over
  * WebSockets, each behind a ticket made from the node's token.
  */
+import { AsyncResource } from "node:async_hooks";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
 import { pipeline, type Duplex } from "node:stream";
@@ -26,6 +27,7 @@ import type { Sandbox, TerminalSession } from "../sandbox/sandbox.js";
 import type { SessionHost } from "../sandbox/session-host.js";
 import type { ModelBridges } from "./model-bridge.js";
 import { ownTls } from "./tls-groups.js";
+import { requestIdOf, withRequestId } from "./log.js";
 
 interface Logger {
   error(obj: unknown, msg?: string): void;
@@ -46,10 +48,16 @@ function upgrade(
   head: Buffer,
   then: (ws: WebSocket) => void,
 ): void {
-  wss.handleUpgrade(req, socket, head, (ws) => {
-    ws.on("error", () => ws.terminate());
-    then(ws);
-  });
+  // Bound to the request's context, so its lines keep its id (ADR 0009) wherever ws calls back from.
+  wss.handleUpgrade(
+    req,
+    socket,
+    head,
+    AsyncResource.bind((ws: WebSocket) => {
+      ws.on("error", () => ws.terminate());
+      then(ws);
+    }),
+  );
 }
 
 /** A terminal for a socket; ended at once if its person left while it started (ADR 0002). */
@@ -94,19 +102,23 @@ export function dispatchServer(deps: DispatchDeps): Server {
   };
   const ctx: DispatchContext = { deps, valid };
 
-  const handler = (req: IncomingMessage, res: ServerResponse) => {
-    void handle(ctx, req, res).catch((err: unknown) => {
-      deps.log.error({ err }, "session request failed on the node");
-      if (!res.headersSent) send(res, 500, { error: err instanceof Error ? err.message : "failed" });
+  // Every line written for a request carries the id the API sent with it (X-Request-Id, ADR 0009).
+  const handler = (req: IncomingMessage, res: ServerResponse) =>
+    withRequestId(requestIdOf(req), () => {
+      void handle(ctx, req, res).catch((err: unknown) => {
+        deps.log.error({ err }, "session request failed on the node");
+        if (!res.headersSent) send(res, 500, { error: err instanceof Error ? err.message : "failed" });
+      });
     });
-  };
   // An https server takes requests and upgrades as an http one does.
   const server: Server = deps.tls
     ? (createHttpsServer({ cert: deps.tls.cert, key: deps.tls.key, ...ownTls() }, handler) as unknown as Server)
     : createServer(handler);
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
-  server.on("upgrade", (req, socket, head) => onUpgrade(ctx, wss, req, socket, head));
+  server.on("upgrade", (req, socket, head) =>
+    withRequestId(requestIdOf(req), () => onUpgrade(ctx, wss, req, socket, head)),
+  );
 
   return server;
 }
@@ -243,10 +255,13 @@ async function bridge(ctx: DispatchContext, socket: WebSocket, open: () => Promi
 
 function firstFrame(socket: WebSocket, then: (data: unknown) => void) {
   const timer = setTimeout(() => socket.close(4401, "no ticket"), OPEN_TIMEOUT_MS);
-  socket.once("message", (data: Buffer, binary: boolean) => {
-    clearTimeout(timer);
-    then(binary ? undefined : safeJson(data.toString()));
-  });
+  socket.once(
+    "message",
+    AsyncResource.bind((data: Buffer, binary: boolean) => {
+      clearTimeout(timer);
+      then(binary ? undefined : safeJson(data.toString()));
+    }),
+  );
 }
 
 function terminal(ctx: DispatchContext, socket: WebSocket) {
