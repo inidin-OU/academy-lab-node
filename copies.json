@@ -184,7 +184,7 @@
     {
       "file": "deploy/host-probe/log-ship.sh",
       "from": "deploy/host-probe/log-ship.sh",
-      "sha256": "493e648a61660cc1d8473cfde09cddb58899b9dd7b7af7dc62d5315c80c82e13"
+      "sha256": "4ccc2bd76c5919f02b5dbd04f28813a885b8a8a78f228d3ffe42db85ccb227fe"
     }
   ]
 }

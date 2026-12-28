@@ -42,7 +42,7 @@ BATCH_BYTES=$((200 * 1024))
 READ_ENTRIES=20000
 READ_BYTES=$((2 * 1024 * 1024))
 FIELDS=MESSAGE,PRIORITY,_SYSTEMD_UNIT,UNIT,_TRANSPORT
-UNIT_RE='^(academy-[a-z0-9.@_-]+|Academy[a-z0-9.@_-]*|postgresql@[0-9a-z_-]+|redis-server|nginx|livekit|coturn|docker|containerd|clamav-daemon|prometheus-node-exporter|ssh)[.]service$'
+UNIT_RE='^(academy-[a-z0-9.@_-]+|academy|postgresql@[0-9a-z_-]+|redis-server|nginx|livekit|coturn|docker|containerd|clamav-daemon|prometheus-node-exporter|ssh)[.]service$'
 REQUEST_RE='^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$'
 ADDR_RE='^(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}|127\.0\.0\.1)$'
 
@@ -184,7 +184,7 @@ mode == "file" {
   }
   if (!wanted(level)) next
   # The website records its server's errors and warnings itself (site-server, the console's ADR 0051).
-  if (mode == "ship" && own && unit == "Academy.service" && level != "fatal") next
+  if (mode == "ship" && own && unit == "academy.service" && level != "fatal") next
   t = field("__REALTIME_TIMESTAMP")
   emit(level, length(t) > 3 ? substr(t, 1, length(t) - 3) : "", kernel ? "kernel" : component(unit), msg, raw)
 }
