@@ -50,6 +50,16 @@ describe("the node's builder", () => {
     expect(calls[2]).toEqual(["tag", job.tag, "academy-lab/python:latest"]);
   });
 
+  it("builds without docker's cache only when the order says so (a security build)", async () => {
+    const answer = (args: string[]) => ({ code: 0, output: args[0] === "image" ? "1" : "ok" });
+    const cached = builder(answer);
+    await cached.b.build(job);
+    expect(cached.calls[0]).not.toContain("--no-cache");
+    const fresh = builder(answer);
+    await fresh.b.build({ ...job, noCache: true });
+    expect(fresh.calls[0]).toEqual(expect.arrayContaining(["build", "--pull", "--no-cache", "-t", job.tag]));
+  });
+
   it("lists the built image's packages as a learner's run, and builds on when the list fails", async () => {
     const list = "Debian\topenssl\t3.5.1-1\nPyPI\trequests\t2.32.5\nDebian\topenssl\t3.5.1-1\n";
     const { b, calls } = builder((args) =>

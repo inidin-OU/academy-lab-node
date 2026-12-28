@@ -223,7 +223,8 @@ export const BuildOutcome = z.object({ ok: z.boolean(), log: z.string().max(64_0
 /**
  * A lab image's version to build on the node (ADR 0493): its recipe's files (base64) and smoke test,
  * the tag it gets, and for the platform's images the short name the sandbox runs (<prefix>/<key>:latest).
- * The proxy for the build, if the node has one (plan E3); without it the node builds directly.
+ * The proxy for the build, if the node has one (plan E3); without it the node builds directly. An older agent
+ * ignores noCache, an older portal never sends it.
  */
 export const ImageBuildJob = z.object({
   imageId: z.uuid(),
@@ -235,6 +236,8 @@ export const ImageBuildJob = z.object({
   tag: z.string().max(200),
   alias: z.boolean(),
   proxy: z.string().max(300).nullable(),
+  /** Built without docker's cache, so the recipe's steps fetch today's packages (a security build, portal ADR 0602). */
+  noCache: z.boolean().optional(),
 });
 /** One package in a built image: Debian (by source package), PyPI, npm or Go (the console's ADR 0012). */
 export const ImagePackage = z.object({
