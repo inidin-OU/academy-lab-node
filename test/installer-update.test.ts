@@ -242,3 +242,41 @@ describe("deploy/node.sh: a failed update leaves the release before running", ()
     expect(outside.match(/ln -sfn "\$release"/g)).toBeNull();
   });
 });
+
+describe("the logs' retention (ADR 0009, the portal's ADR 0666)", () => {
+  it("is set on every run of install.sh, the first and each update, from the shared script", () => {
+    expect(install).toContain('. "$here/deploy/host-probe/log-retention.sh"');
+    expect(install).toMatch(/\n {2}auto_updates\n(?: {2}#[^\n]*\n)* {2}log_retention \|\| warn/);
+  });
+
+  it("renews the log shipper beside the host probe on every run (the portal's ADR 0670)", () => {
+    expect(install).toMatch(
+      /\n {2}log_retention \|\| warn[^\n]*\n(?: {2}#[^\n]*\n)* {2}bash "\$here\/deploy\/host-probe\/log-ship\.sh" --install \|\| warn/,
+    );
+  });
+
+  it("keeps the journal 30 days and rotates the update helper's log", () => {
+    const base = at("retention");
+    const r = spawnSync(
+      bash,
+      [
+        "-c",
+        [
+          `. '${unix(join(root, "deploy/ui.sh"))}'`,
+          `systemctl() { :; }`,
+          `mkdir -p ${base}/logrotate.d && : > ${base}/academy-host-update.log`,
+          `export ACADEMY_LOG_SETTINGS=${base}/none.env ACADEMY_JOURNALD_DIR=${base}/journald.conf.d`,
+          `export ACADEMY_NGINX_LOGROTATE=${base}/nginx ACADEMY_LOGROTATE_DIR=${base}/logrotate.d HOST_UPDATE_LOG=${base}/academy-host-update.log`,
+          `. '${unix(join(root, "deploy/host-probe/log-retention.sh"))}'`,
+          "log_retention",
+        ].join("\n"),
+      ],
+      { encoding: "utf8" },
+    );
+    expect(r.status).toBe(0);
+    expect(readFileSync(join(base, "journald.conf.d/academy-retention.conf"), "utf8")).toContain(
+      "MaxRetentionSec=30day",
+    );
+    expect(readFileSync(join(base, "logrotate.d/academy-host-update"), "utf8")).toMatch(/^\s+rotate 30$/m);
+  });
+});

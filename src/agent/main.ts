@@ -17,18 +17,13 @@ import { ModelBridges } from "./model-bridge.js";
 import { apiModelUpstream } from "./model-upstream.js";
 import { SandboxReport } from "./provision.js";
 import { dockerCli } from "./docker.js";
+import { jsonLogger } from "./log.js";
 import { ownTls } from "./tls-groups.js";
 
 // The lab agent (ADR 0182): runs learners' code on this node for the API, under gVisor.
 const config = loadAgentConfig();
-const levels = ["error", "warn", "info", "debug"] as const;
-const write = (level: (typeof levels)[number]) => (obj: unknown, msg?: string) => {
-  if (levels.indexOf(level) > levels.indexOf(config.logLevel)) return;
-  const fields = (obj && typeof obj === "object" ? obj : { value: obj }) as Record<string, unknown>;
-  const err = fields.err instanceof Error ? { err: fields.err.message } : {};
-  console.log(JSON.stringify({ level, time: new Date().toISOString(), msg, ...fields, ...err }));
-};
-const log = { error: write("error"), warn: write("warn"), info: write("info") };
+// JSON lines on stdout, an error with its code and stack, a request's lines with its id (ADR 0009).
+const log = jsonLogger(config.logLevel);
 
 // In the private network (ADR 0213, private-network addendum): the API only through the door, trusting
 // only the lab CA; the dispatch server only with TLS. Plain HTTP is for the loopback and the tunnel. Every https
